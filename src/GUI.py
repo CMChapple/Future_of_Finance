@@ -10,8 +10,10 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 COLOR_OFFSET = 20
 
 # A dictionary of colors used in the GUI for easy replication
-COLORS = {"bgc" : "#%02x%02x%02x" % (24, 51, 51),           
-          
+COLORS = {"bgc" : "#%02x%02x%02x" % (24, 51, 51),
+
+            "bgd" : "#%02x%02x%02x" % (14, 31, 31),    # A darker bg, used as the border frame
+
             "fgc" : "#%02x%02x%02x" % (149, 203, 180),
 
             "fgcb" : "#%02x%02x%02x" % (149 + COLOR_OFFSET,
@@ -27,6 +29,10 @@ PAD = 20 # Padding from edge of the window for broder aligned objects
 GAP = 10 # Gap between border aligned objects
 
 CORNER_RADIUS = 12 # Radius of edges for rounded buttons
+CARD_RADIUS = 24 # Radius of edges for the inner border "card"
+
+WIN_W, WIN_H = 500, 300 # Main window dimensions
+BORDER_PAD = 10 # Inset of the inner "card" from the window edge
 
 
 def health_check_window():
@@ -52,9 +58,9 @@ def main():
     # Set window name title, size, and bg color
     window = tk.Tk()
     window.title("Future of Finance")
-    window.geometry("500x300")
+    window.geometry(f"{WIN_W}x{WIN_H}")
     window.resizable(False, False)
-    window.configure(bg=COLORS["bgc"])
+    window.configure(bg=COLORS["bgd"])
 
     # ttk widgets ignore bg/fg; they are themed through a Style object.
     # The "clam" theme honors these color options (the default macOS theme ignores most).
@@ -80,19 +86,11 @@ def main():
                            text="The Future of Finance", 
                            bg=COLORS["bgc"], 
                            fg=COLORS["fgc"] , 
-                           font=(BASE_FONT, 24, "bold"))
+                           font=(BASE_FONT, 36, "bold"))
     title_label.pack(pady=(60, 30))
 
 
     ############################# DROPDOWN #############################
-
-    # Options Dropdown Box's Label
-    dropdown_label = tk.Label(window, 
-                              text="Select a Script", 
-                              bg=COLORS["bgc"], 
-                              fg=COLORS["fgc"], 
-                              font=(BASE_FONT, 12))
-    dropdown_label.pack(pady=(0, 6))
 
     # Dropdown to select what script is ran
     script_var = tk.StringVar()
@@ -101,12 +99,13 @@ def main():
                             state="readonly",
                             style="Finance.TCombobox",
                             width=40)
-    dropdown["values"] = ["Health Check", 
-                          "Option 2", 
-                          "Option 3", 
-                          "Option 4", 
+    dropdown["values"] = ["Health Check",
+                          "Option 2",
+                          "Option 3",
+                          "Option 4",
                           "Option 5"]
-    dropdown.pack()
+    dropdown.set("Select a Script")  # default prompt text shown until a choice is made
+    dropdown.pack(pady=(0,10))
 
     ########################## CONTINUE BUTTON ##########################
     btn_w, btn_h = 160, 48
@@ -121,6 +120,19 @@ def main():
                                radius=radius * ss, fill=fill)
         img = img.resize((width, height), Image.LANCZOS)
         return ImageTk.PhotoImage(img)
+
+    # Border frame: a rounded "card" in the normal bg color, inset from the
+    # darker window bg by BORDER_PAD. Drawn first and lowered so every other
+    # widget sits on top of it.
+    card_w, card_h = WIN_W - 2 * BORDER_PAD, WIN_H - 2 * BORDER_PAD
+    border_canvas = tk.Canvas(window, bg=COLORS["bgd"], highlightthickness=0)
+    border_canvas.place(x=0, y=0, relwidth=1, relheight=1)
+    card_img = make_round_rect_image(card_w, card_h, CARD_RADIUS, COLORS["bgc"])
+    border_canvas.img = card_img  # keep a reference so it isn't garbage-collected
+    border_canvas.create_image(BORDER_PAD, BORDER_PAD, anchor="nw", image=card_img)
+    # Canvas overrides .lower() to mean "lower a canvas item" (needs an arg),
+    # so call the widget-stacking version explicitly to push the whole canvas back.
+    tk.Misc.lower(border_canvas)
 
     btn_canvas = tk.Canvas(window,
                            width=btn_w,
@@ -184,6 +196,11 @@ def main():
 
     claude_img = load_logo("ClaudeLogo.png", logo_height)
     oracle_img = load_logo("OracleLogo.png", logo_height)
+    cdg_img = load_logo("CDGLogo.png", logo_height)
+
+    cdg_label = tk.Label(window, image=cdg_img, bg=COLORS["bgc"])
+    cdg_label.image = cdg_img
+    cdg_label.place(relx=0.0, rely=1.0, x=PAD, y=-PAD, anchor="sw")
 
     # Oracle logo sits flush in the corner.
     oracle_label = tk.Label(window, image=oracle_img, bg=COLORS["bgc"])
