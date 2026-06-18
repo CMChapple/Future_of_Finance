@@ -1,3 +1,19 @@
+#!/usr/bin/env python
+
+"""
+@author: Christopher Chapple
+@credits: Christopher Chapple, Serhii Tymoshenko
+@version 0.26.6.18
+@maintainer: Christopher Chapple
+@email: christopher@cloudoingood.com
+@status Development
+
+The Future of Finance — GUI.
+
+Entry point for the report-automation tool. Presents a script picker and
+launches the matching workflow (e.g. the NetSuite Health Check).
+"""
+
 import os
 import tkinter as tk
 from tkinter import ttk
@@ -6,93 +22,322 @@ from PIL import Image, ImageTk, ImageDraw
 # Directory holding this script, used to build reliable paths to assets.
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
-# The Color Offset used when a button is hovered or clicked
+# Amount each RGB channel shifts to make the hover / pressed color variants.
 COLOR_OFFSET = 20
 
-# A dictionary of colors used in the GUI for easy replication
-COLORS = {"bgc" : "#%02x%02x%02x" % (24, 51, 51),
+# Central color palette so the whole UI can be re-themed from one place.
+COLORS = {
+    "bgc":  "#%02x%02x%02x" % (24, 51, 51),     # Default background
+    "bgd":  "#%02x%02x%02x" % (14, 31, 31),     # Darker bg, used as the border frame
+    "fgc":  "#%02x%02x%02x" % (149, 203, 180),  # Default foreground / accent
+    "fgcb": "#%02x%02x%02x" % (149 + COLOR_OFFSET, 203 + COLOR_OFFSET, 180 + COLOR_OFFSET),  # Brighter (hover)
+    "fgcd": "#%02x%02x%02x" % (149 - COLOR_OFFSET, 203 - COLOR_OFFSET, 180 - COLOR_OFFSET),  # Darker
+}
 
-            "bgd" : "#%02x%02x%02x" % (14, 31, 31),    # A darker bg, used as the border frame
+BASE_FONT = "Proxima Nova"   # Default font family used throughout the UI
 
-            "fgc" : "#%02x%02x%02x" % (149, 203, 180),
+PAD = 20    # Padding from the window edge for border-aligned objects
+GAP = 10    # Gap between border-aligned objects
 
-            "fgcb" : "#%02x%02x%02x" % (149 + COLOR_OFFSET,
-                                        203 + COLOR_OFFSET, 
-                                        180 + COLOR_OFFSET),
+CORNER_RADIUS = 12   # Edge radius for rounded buttons
+CARD_RADIUS = 24     # Edge radius for the inner border "card"
 
-            "fgcd" : "#%02x%02x%02x" % (149 - COLOR_OFFSET, 
-                                        203 - COLOR_OFFSET, 
-                                        180 - COLOR_OFFSET)}
+WIN_W, WIN_H = 500, 300   # Main window dimensions
+BORDER_PAD = 10           # Inset of the inner "card" from the window edge
 
-BASE_FONT = "Proxima Nova"  # The default font used
-PAD = 20 # Padding from edge of the window for broder aligned objects
-GAP = 10 # Gap between border aligned objects
 
-CORNER_RADIUS = 12 # Radius of edges for rounded buttons
-CARD_RADIUS = 24 # Radius of edges for the inner border "card"
+def make_round_rect_image(width, height, radius, fill, ss=4):
+    """Return an anti-aliased rounded-rectangle as an ImageTk.PhotoImage.
 
-WIN_W, WIN_H = 500, 300 # Main window dimensions
-BORDER_PAD = 10 # Inset of the inner "card" from the window edge
+    The Tk canvas can't anti-alias, so the shape is drawn at `ss`× size with
+    Pillow and downscaled with LANCZOS, which smooths the curved edges.
+    """
+    img = Image.new("RGBA", (width * ss, height * ss), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    draw.rounded_rectangle([0, 0, width * ss - 1, height * ss - 1],
+                           radius=radius * ss, fill=fill)
+    img = img.resize((width, height), Image.LANCZOS)
+    return ImageTk.PhotoImage(img)
+
+
+def load_logo(filename, target_height):
+    """Load images/<filename>, scaled to `target_height` with its aspect kept."""
+    img = Image.open(os.path.join(SCRIPT_DIR, "images", filename))
+    # Convert palette/other modes to RGBA so LANCZOS can interpolate real
+    # color channels — otherwise it falls back to pixelated nearest-neighbor.
+    img = img.convert("RGBA")
+    scale = target_height / img.height
+    new_size = (round(img.width * scale), target_height)
+    img = img.resize(new_size, Image.LANCZOS)
+    return ImageTk.PhotoImage(img)
+
+
+def add_logo(parent, img):
+    """Create a Label holding `img`, keeping a reference so Tk can't GC it."""
+    label = tk.Label(parent, image=img, bg=COLORS["bgc"])
+    label.image = img  # Tk only stores the image on the C side; hold a ref here.
+    return label
+
+
+def make_button(parent, width, height, radius, text, command, font_size=12):
+    """Build a rounded, anti-aliased canvas button with hover feedback.
+
+    Returns the Canvas so the caller positions it with pack()/place().
+    `command` is called with no arguments when the button is clicked.
+    """
+    canvas = tk.Canvas(parent, width=width, height=height,
+                       bg=COLORS["bgc"], highlightthickness=0)
+
+    # Pre-render the normal and hover backgrounds so hovering only swaps images.
+    img_normal = make_round_rect_image(width, height, radius, COLORS["fgc"])
+    img_hover = make_round_rect_image(width, height, radius, COLORS["fgcb"])
+    canvas.img_normal = img_normal   # keep references so they aren't GC'd
+    canvas.img_hover = img_hover
+
+    bg_item = canvas.create_image(0, 0, anchor="nw", image=img_normal)
+    canvas.create_text(width // 2, height // 2, text=text,
+                       fill="white", font=(BASE_FONT, font_size, "bold"))
+
+    # "all" is a built-in tag matching every canvas item, so one bind each
+    # covers both the background image and the text label.
+    canvas.tag_bind("all", "<Button-1>", 
+                    lambda e: command())
+    canvas.tag_bind("all", "<Enter>", 
+                    lambda e: canvas.itemconfig(bg_item, image=img_hover))
+    canvas.tag_bind("all", "<Leave>", 
+                    lambda e: canvas.itemconfig(bg_item, image=img_normal))
+    return canvas
 
 
 def health_check_window():
+    """Open the data-collection window for the NetSuite Health Check script."""
     window = tk.Tk()
     window.title("Health Check")
     window.geometry("600x400")
-    window.configure(bg= COLORS["bgc"])
+    window.configure(bg=COLORS["bgc"])
 
-    # input fields and controls for Health Check will go here
-
-    window.mainloop()
-
-def options_pane():
-    window = tk.Tk()
-    window.title("Settings")
-    window.geometry("500x200")
-    window.resizable(False, False)
-
-
-def main():                            
-
-    # Create a window with var name "window"
-    # Set window name title, size, and bg color
+     # Root window: a darker bg shows through as the border frame around the card.
     window = tk.Tk()
     window.title("Future of Finance")
     window.geometry(f"{WIN_W}x{WIN_H}")
     window.resizable(False, False)
     window.configure(bg=COLORS["bgd"])
 
-    # ttk widgets ignore bg/fg; they are themed through a Style object.
-    # The "clam" theme honors these color options (the default macOS theme ignores most).
+    # ttk widgets ignore bg/fg; they are themed through a Style object. The
+    # "clam" theme honors these color options (the default macOS theme ignores most).
     style = ttk.Style()
     style.theme_use("clam")
     style.configure("Finance.TCombobox",
                     fieldbackground=COLORS["bgc"],   # the text field area
-                    background=COLORS["fgcd"],        # the arrow button area
+                    background=COLORS["fgcd"],       # the arrow button area
                     foreground=COLORS["fgc"],        # the text color
                     arrowcolor=COLORS["fgc"],
                     bordercolor=COLORS["fgc"],
                     lightcolor=COLORS["bgc"],
                     darkcolor=COLORS["bgc"])
-    # In the "readonly" state, ttk overrides fieldbackground/foreground, so map them too.
+    # The "readonly" state overrides field/foreground colors, so re-map them too.
     style.map("Finance.TCombobox",
               fieldbackground=[("readonly", COLORS["bgc"])],
               foreground=[("readonly", COLORS["fgc"])],
               selectbackground=[("readonly", COLORS["bgc"])],
               selectforeground=[("readonly", COLORS["fgc"])])
 
-    # The Window Title
-    title_label = tk.Label(window, 
-                           text="The Future of Finance", 
-                           bg=COLORS["bgc"], 
-                           fg=COLORS["fgc"] , 
+    ############################ BORDER FRAME ############################
+    # A rounded "card" in the normal bg color, inset from the darker window bg.
+    # Drawn first and lowered so every other widget sits on top of it.
+    card_w, card_h = WIN_W - 2 * BORDER_PAD, WIN_H - 2 * BORDER_PAD
+    border_canvas = tk.Canvas(window, bg=COLORS["bgd"], highlightthickness=0)
+    border_canvas.place(x=0, y=0, relwidth=1, relheight=1)
+    card_img = make_round_rect_image(card_w, card_h, CARD_RADIUS, COLORS["bgc"])
+    border_canvas.img = card_img  # keep a reference so it isn't garbage-collected
+    border_canvas.create_image(BORDER_PAD, BORDER_PAD, anchor="nw", image=card_img)
+
+    tk.Misc.lower(border_canvas)
+
+    ############################ WINDOW TITLE ############################
+    title_label = tk.Label(window,
+                           text="The Future of Finance",
+                           bg=COLORS["bgc"],
+                           fg=COLORS["fgc"],
                            font=(BASE_FONT, 36, "bold"))
     title_label.pack(pady=(60, 30))
 
 
-    ############################# DROPDOWN #############################
+    window.mainloop()
 
-    # Dropdown to select what script is ran
+
+# Credential form layout, grouped by service. Each field is
+# (store_field, label, is_secret); store_field matches API_KeyStore's field
+# names so the form maps straight onto get_credential/set_credential. Secret
+# fields render masked. The account id is not masked — it doubles as the OAuth
+# realm and is harmless to show.
+SETTINGS_FORM = [
+    ("anthropic", "Anthropic", [
+        ("api_key", "API Key", True),
+    ]),
+    ("netsuite", "NetSuite (OAuth 1.0a)", [
+        ("account_id",      "Account ID",      False),
+        ("consumer_key",    "Consumer Key",    True),
+        ("consumer_secret", "Consumer Secret", True),
+        ("token_id",        "Token ID",        True),
+        ("token_secret",    "Token Secret",    True),
+    ]),
+]
+
+
+def options_pane():
+    """Open the settings window for entering service credentials.
+
+    Renders a labeled form per service (see SETTINGS_FORM), pre-filled with any
+    stored values, and writes changes back through API_KeyStore. A service whose
+    fields are all left blank is skipped, so saving one service never clears
+    another.
+    """
+    window = tk.Tk()
+    window.title("Settings")
+    window.geometry("520x600")
+    window.resizable(False, False)
+    window.configure(bg=COLORS["bgc"])
+
+    # ttk widgets ignore bg/fg; theme the Entry through a Style, matching the
+    # combobox styling used elsewhere.
+    style = ttk.Style()
+    style.theme_use("clam")
+    style.configure("Finance.TEntry",
+                    fieldbackground=COLORS["bgc"],
+                    foreground=COLORS["fgc"],
+                    insertcolor=COLORS["fgc"],   # the text caret
+                    bordercolor=COLORS["fgc"],
+                    lightcolor=COLORS["bgc"],
+                    darkcolor=COLORS["bgc"])
+
+    title_label = tk.Label(window,
+                           text="Settings",
+                           bg=COLORS["bgc"],
+                           fg=COLORS["fgc"],
+                           font=(BASE_FONT, 24, "bold"))
+    title_label.pack(pady=(PAD, GAP))
+
+    # Build the form. entries[service][field] -> the StringVar holding its value.
+    entries = {}
+    for service, heading, fields in SETTINGS_FORM:
+        stored = API_KeyStore.get_credential(service) or {}
+        entries[service] = {}
+
+        section = tk.Label(window,
+                           text=heading,
+                           bg=COLORS["bgc"],
+                           fg=COLORS["fgc"],
+                           font=(BASE_FONT, 14, "bold"))
+        section.pack(anchor="w", padx=PAD, pady=(GAP, 2))
+
+        for field, label_text, is_secret in fields:
+            row = tk.Frame(window, bg=COLORS["bgc"])
+            row.pack(fill="x", padx=PAD, pady=2)
+
+            tk.Label(row,
+                     text=label_text,
+                     bg=COLORS["bgc"],
+                     fg=COLORS["fgc"],
+                     width=16,
+                     anchor="w",
+                     font=(BASE_FONT, 11)).pack(side="left")
+
+            var = tk.StringVar(value=stored.get(field, ""))
+            entry = ttk.Entry(row,
+                              textvariable=var,
+                              style="Finance.TEntry",
+                              show="•" if is_secret else "")
+            entry.pack(side="left", fill="x", expand=True)
+            entries[service][field] = var
+
+    # Status line for save feedback.
+    status_var = tk.StringVar(value="")
+    status_label = tk.Label(window,
+                            textvariable=status_var,
+                            bg=COLORS["bgc"],
+                            fg=COLORS["fgc"],
+                            wraplength=WIN_W,
+                            font=(BASE_FONT, 10))
+    status_label.pack(pady=(GAP, 0))
+
+    def save():
+        """Persist each service whose form has any value; report the outcome."""
+        saved, errors = [], []
+        for service, heading, fields in SETTINGS_FORM:
+            values = {f: entries[service][f].get().strip() for f, _, _ in fields}
+            if not any(values.values()):
+                continue  # Untouched section — leave whatever is stored as-is.
+            try:
+                API_KeyStore.set_credential(service, **values)
+                saved.append(heading)
+            except ValueError as exc:
+                errors.append(str(exc))
+
+        if errors:
+            status_var.set(" ".join(errors))
+        elif saved:
+            status_var.set("Saved: " + ", ".join(saved) + ".")
+        else:
+            status_var.set("Nothing to save.")
+
+    btn_w, btn_h = 160, 48
+    save_button = make_button(window, btn_w, btn_h, CORNER_RADIUS,
+                              "Save", save)
+    save_button.pack(pady=30)
+
+    window.mainloop()
+
+
+def main():
+    # Root window: a darker bg shows through as the border frame around the card.
+    window = tk.Tk()
+    window.title("Future of Finance")
+    window.geometry(f"{WIN_W}x{WIN_H}")
+    window.resizable(False, False)
+    window.configure(bg=COLORS["bgd"])
+
+    # ttk widgets ignore bg/fg; they are themed through a Style object. The
+    # "clam" theme honors these color options (the default macOS theme ignores most).
+    style = ttk.Style()
+    style.theme_use("clam")
+    style.configure("Finance.TCombobox",
+                    fieldbackground=COLORS["bgc"],   # the text field area
+                    background=COLORS["fgcd"],       # the arrow button area
+                    foreground=COLORS["fgc"],        # the text color
+                    arrowcolor=COLORS["fgc"],
+                    bordercolor=COLORS["fgc"],
+                    lightcolor=COLORS["bgc"],
+                    darkcolor=COLORS["bgc"])
+    # The "readonly" state overrides field/foreground colors, so re-map them too.
+    style.map("Finance.TCombobox",
+              fieldbackground=[("readonly", COLORS["bgc"])],
+              foreground=[("readonly", COLORS["fgc"])],
+              selectbackground=[("readonly", COLORS["bgc"])],
+              selectforeground=[("readonly", COLORS["fgc"])])
+
+    ############################ BORDER FRAME ############################
+    # A rounded "card" in the normal bg color, inset from the darker window bg.
+    # Drawn first and lowered so every other widget sits on top of it.
+    card_w, card_h = WIN_W - 2 * BORDER_PAD, WIN_H - 2 * BORDER_PAD
+    border_canvas = tk.Canvas(window, bg=COLORS["bgd"], highlightthickness=0)
+    border_canvas.place(x=0, y=0, relwidth=1, relheight=1)
+    card_img = make_round_rect_image(card_w, card_h, CARD_RADIUS, COLORS["bgc"])
+    border_canvas.img = card_img  # keep a reference so it isn't garbage-collected
+    border_canvas.create_image(BORDER_PAD, BORDER_PAD, anchor="nw", image=card_img)
+
+    tk.Misc.lower(border_canvas)
+
+    ############################ WINDOW TITLE ############################
+    title_label = tk.Label(window,
+                           text="The Future of Finance",
+                           bg=COLORS["bgc"],
+                           fg=COLORS["fgc"],
+                           font=(BASE_FONT, 36, "bold"))
+    title_label.pack(pady=(60, 30))
+
+    ############################## DROPDOWN ##############################
+    # Dropdown selecting which script to run.
     script_var = tk.StringVar()
     dropdown = ttk.Combobox(window,
                             textvariable=script_var,
@@ -104,165 +349,63 @@ def main():
                           "Option 3",
                           "Option 4",
                           "Option 5"]
-    dropdown.set("Select a Script")  # default prompt text shown until a choice is made
-    dropdown.pack(pady=(0,10))
+    dropdown.set("Select a Script")  # prompt text shown until a choice is made
+    dropdown.pack(pady=(0, 10))
 
-    ########################## CONTINUE BUTTON ##########################
-    btn_w, btn_h = 160, 48
-
-    # Draw a rounded rectangle as an anti-aliased image. The Tk canvas can't
-    # anti-alias, so we render at SS× size with Pillow and downscale with
-    # LANCZOS, which smooths the curved edges.
-    def make_round_rect_image(width, height, radius, fill, ss=4):
-        img = Image.new("RGBA", (width * ss, height * ss), (0, 0, 0, 0))
-        draw = ImageDraw.Draw(img)
-        draw.rounded_rectangle([0, 0, width * ss - 1, height * ss - 1],
-                               radius=radius * ss, fill=fill)
-        img = img.resize((width, height), Image.LANCZOS)
-        return ImageTk.PhotoImage(img)
-
-    # Border frame: a rounded "card" in the normal bg color, inset from the
-    # darker window bg by BORDER_PAD. Drawn first and lowered so every other
-    # widget sits on top of it.
-    card_w, card_h = WIN_W - 2 * BORDER_PAD, WIN_H - 2 * BORDER_PAD
-    border_canvas = tk.Canvas(window, bg=COLORS["bgd"], highlightthickness=0)
-    border_canvas.place(x=0, y=0, relwidth=1, relheight=1)
-    card_img = make_round_rect_image(card_w, card_h, CARD_RADIUS, COLORS["bgc"])
-    border_canvas.img = card_img  # keep a reference so it isn't garbage-collected
-    border_canvas.create_image(BORDER_PAD, BORDER_PAD, anchor="nw", image=card_img)
-    # Canvas overrides .lower() to mean "lower a canvas item" (needs an arg),
-    # so call the widget-stacking version explicitly to push the whole canvas back.
-    tk.Misc.lower(border_canvas)
-
-    btn_canvas = tk.Canvas(window,
-                           width=btn_w,
-                           height=btn_h,
-                           bg=COLORS["bgc"],
-                           highlightthickness=0)
-    btn_canvas.pack(pady=30)
-
-    # Pre-render the normal and hover states so we can swap between them.
-    btn_img = make_round_rect_image(btn_w, btn_h, CORNER_RADIUS, COLORS["fgc"])
-    btn_img_hover = make_round_rect_image(btn_w, btn_h, CORNER_RADIUS, COLORS["fgcb"])
-    btn_canvas.img = btn_img              # keep references alive
-    btn_canvas.img_hover = btn_img_hover
-
-    rect = btn_canvas.create_image(0, 0, anchor="nw", image=btn_img)
-    label = btn_canvas.create_text(btn_w // 2, btn_h // 2, text="Create Report", fill="white", font=(BASE_FONT, 12, "bold"))
-
-    def on_click(event):
+    ########################### CONTINUE BUTTON ###########################
+    def run_selected():
+        """Launch the workflow matching the dropdown selection."""
+        # Compare by index so renaming a menu entry won't break the dispatch.
         selected = script_var.get()
-        
-        if selected == dropdown["values"][0]:   # Health Check
+        options = dropdown["values"]
+
+        if selected == options[0]:        # Health Check
             window.destroy()
             health_check_window()
-        elif selected == dropdown["values"][1]: # Option 2
-            pass
-        elif selected == dropdown["values"][2]: # Option 3
-            pass
-        elif selected == dropdown["values"][3]: # Option 4
-            pass
-        elif selected == dropdown["values"][4]: # Option 5
-            pass
+        # Options 2–5 are not yet implemented.
 
-    def on_enter(event):
-        btn_canvas.itemconfig(rect, image=btn_img_hover)
-
-    def on_leave(event):
-        btn_canvas.itemconfig(rect, image=btn_img)
-
-    for item in (rect, label):
-        btn_canvas.tag_bind(item, "<Button-1>", on_click)
-        btn_canvas.tag_bind(item, "<Enter>", on_enter)
-        btn_canvas.tag_bind(item, "<Leave>", on_leave)
+    btn_w, btn_h = 160, 48
+    create_button = make_button(window, btn_w, btn_h, CORNER_RADIUS,
+                                "Create Report", run_selected)
+    create_button.pack(pady=30)
 
     ############################ COMPANY LOGOS ############################
-
-    # Two logos anchored to the bottom-right corner
-
-    # Load the logos and scale them to a target height with high-quality
-    # LANCZOS resampling, preserving each image's aspect ratio.
+    # Logos anchored along the bottom edge; "Powered By" sits above them.
     logo_height = 32
-
-    def load_logo(filename, target_height):
-        img = Image.open(os.path.join(SCRIPT_DIR, "images", filename))
-        # Convert palette/other modes to RGBA so LANCZOS can interpolate real
-        # color channels — otherwise it falls back to pixelated nearest-neighbor.
-        img = img.convert("RGBA")
-        scale = target_height / img.height
-        new_size = (round(img.width * scale), target_height)
-        img = img.resize(new_size, Image.LANCZOS)
-        return ImageTk.PhotoImage(img)
-
     claude_img = load_logo("ClaudeLogo.png", logo_height)
     oracle_img = load_logo("OracleLogo.png", logo_height)
     cdg_img = load_logo("CDGLogo.png", logo_height)
 
-    cdg_label = tk.Label(window, image=cdg_img, bg=COLORS["bgc"])
-    cdg_label.image = cdg_img
-    cdg_label.place(relx=0.0, rely=1.0, x=PAD, y=-PAD, anchor="sw")
+    # CDG logo in the bottom-left corner.
+    add_logo(window, cdg_img).place(relx=0.0, rely=1.0, x=PAD, y=-PAD, anchor="sw")
 
-    # Oracle logo sits flush in the corner.
-    oracle_label = tk.Label(window, image=oracle_img, bg=COLORS["bgc"])
-    oracle_label.image = oracle_img  # keep a reference so it isn't garbage-collected
-    oracle_label.place(relx=1.0, rely=1.0, x=-PAD, y=-PAD, anchor="se")
+    # Oracle logo flush in the bottom-right corner.
+    add_logo(window, oracle_img).place(relx=1.0, rely=1.0, x=-PAD, y=-PAD, anchor="se")
 
-    # Claude logo sits to the left of the Oracle logo.
-    claude_label = tk.Label(window, image=claude_img, bg=COLORS["bgc"])
-    claude_label.image = claude_img  # keep a reference so it isn't garbage-collected
-    claude_label.place(relx=1.0, rely=1.0,
-                       x=-(PAD + oracle_img.width() + GAP), y=-PAD,
-                       anchor="se")
-    
-    # "Powered By" label to the left of the two logos, vertically centered on them.
+    # Claude logo just to the left of the Oracle logo.
+    add_logo(window, claude_img).place(relx=1.0, rely=1.0,
+                                       x=-(PAD + oracle_img.width() + GAP), y=-PAD,
+                                       anchor="se")
+
+    # "Powered By" label centered above the bottom-right logos.
     powered_by_label = tk.Label(window,
                                 text="Powered By",
                                 bg=COLORS["bgc"],
                                 fg=COLORS["fgc"],
                                 font=(BASE_FONT, 10))
     powered_by_label.place(relx=1.0, rely=1.0,
-                           x=-(PAD + claude_img.width()//2),
+                           x=-(PAD + claude_img.width() // 2),
                            y=-(2 * GAP + PAD + claude_img.height()),
                            anchor="e")
 
-
-    ########################### SETTINGS BUTTON ###########################
-    # Settings button — same style as btn_canvas, about half the size, top-right corner.
+    ########################### SETTINGS BUTTON ###########################    
     set_w, set_h = btn_w // 2, btn_h // 2
-    set_radius = CORNER_RADIUS // 2
-
-    settings_canvas = tk.Canvas(window,
-                                width=set_w,
-                                height=set_h,
-                                bg=COLORS["bgc"],
-                                highlightthickness=0)
-    settings_canvas.place(relx=1.0, rely=0.0, x=-PAD, y=PAD, anchor="ne")
-
-    set_img = make_round_rect_image(set_w, set_h, set_radius, COLORS["fgc"])
-    set_img_hover = make_round_rect_image(set_w, set_h, set_radius, COLORS["fgcb"])
-    settings_canvas.img = set_img              # keep references alive
-    settings_canvas.img_hover = set_img_hover
-
-    settings_rect = settings_canvas.create_image(0, 0, anchor="nw", image=set_img)
-    settings_label = settings_canvas.create_text(set_w // 2, set_h // 2,
-                                                 text="Settings", fill="white",
-                                                 font=(BASE_FONT, 8, "bold"))
-
-    def on_settings_click(event):
-        pass  # wire up settings window here
-
-    def on_settings_enter(event):
-        settings_canvas.itemconfig(settings_rect, image=set_img_hover)
-
-    def on_settings_leave(event):
-        settings_canvas.itemconfig(settings_rect, image=set_img)
-
-    for item in (settings_rect, settings_label):
-        settings_canvas.tag_bind(item, "<Button-1>", on_settings_click)
-        settings_canvas.tag_bind(item, "<Enter>", on_settings_enter)
-        settings_canvas.tag_bind(item, "<Leave>", on_settings_leave)
+    settings_button = make_button(window, set_w, set_h, CORNER_RADIUS // 2,
+                                  "Settings", options_pane, font_size=8)
+    settings_button.place(relx=1, rely=0.0, x=-PAD, y=PAD, anchor="ne")
 
     window.mainloop()
+
 
 if __name__ == "__main__":
     main()
