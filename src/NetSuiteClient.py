@@ -17,21 +17,37 @@ def build_netsuite_auth(options=options):
     )
 
 netsuite_authorization = build_netsuite_auth(options)
-netsuite_suiteql_api_endpoint = "https://td3094301.suitetalk.api.netsuite.com/services/rest/query/v1/suiteql"
+url = f"https://{options["accountNumber"]}.suitetalk.api.netsuite.com/services/rest/query/v1/suiteql"
 
-def querey(querey, auth=netsuite_authorization, target="items", hasLinks=False):
+def query(query, *, 
+          auth=netsuite_authorization, target="items", 
+          hasLinks=False, limit=1000, page=0, getAll=True):
+    
     headers = {"Content-Type": "application/json", "Prefer": "transient"}
     response = requests.request(
-        "POST", netsuite_suiteql_api_endpoint, auth=auth, headers=headers, json={"q": querey}, timeout=30
+        "POST", f"{url}?limit={limit}&offset={page*limit}", auth=auth, headers=headers, json={"q": query}, timeout=30
     )
 
     output = response.json()
 
-    if target == None:
-         return output
+    result = []
 
-    if (target == 'items' and not hasLinks):
-        for i in range(0,len(output[target])):
-            output[target][i].pop('links')
-            
-    return output[target]
+    def addResults(result):
+        if (target == 'items' and not hasLinks):
+            for i in range(0,len(output[target])):
+                output[target][i].pop('links')
+            result += output[target]
+        elif target == None:
+            return output
+        else:
+            result += output[target]
+        return result
+    print(output)
+    result = addResults(result)
+    while output["hasMore"] and getAll:
+        page = page + 1
+        response = requests.request(
+            "POST", f"{url}?limit={limit}&offset={page*limit}", auth=auth, headers=headers, json={"q": query}, timeout=30
+        )
+        result = addResults(result)
+    return result

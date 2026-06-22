@@ -22,10 +22,9 @@ from PIL import Image, ImageTk, ImageDraw
 # Directory holding this script, used to build reliable paths to assets.
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
-# Amount each RGB channel shifts to make the hover / pressed color variants.
-COLOR_OFFSET = 20
 
 # Central color palette so the whole UI can be re-themed from one place.
+COLOR_OFFSET = 20
 COLORS = {
     "bgc":  "#%02x%02x%02x" % (24, 51, 51),     # Default background
     "bgd":  "#%02x%02x%02x" % (14, 31, 31),     # Darker bg, used as the border frame
@@ -46,36 +45,52 @@ WIN_W, WIN_H = 500, 300   # Main window dimensions
 BORDER_PAD = 10           # Inset of the inner "card" from the window edge
 
 
-def make_round_rect_image(width, height, radius, fill, ss=4):
+def make_round_rect_image(width, height, radius, color, ss=4):
     """Return an anti-aliased rounded-rectangle as an ImageTk.PhotoImage.
 
     The Tk canvas can't anti-alias, so the shape is drawn at `ss`× size with
     Pillow and downscaled with LANCZOS, which smooths the curved edges.
+
+    @param: width The width of the drawn rectangle
+    @param: height The height of the drawn rectangle
+    @param: radius The radius or roundedness of the rectangle edge
+    @param: color The hexidecimal code for the fill color
+    @param: ss The supersampling factor, decides how smooth an image is while shrinking in exchange for higher render costs.
     """
+
     img = Image.new("RGBA", (width * ss, height * ss), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
     draw.rounded_rectangle([0, 0, width * ss - 1, height * ss - 1],
-                           radius=radius * ss, fill=fill)
+                           radius=radius * ss, fill=color)
     img = img.resize((width, height), Image.LANCZOS)
     return ImageTk.PhotoImage(img)
 
 
-def load_logo(filename, target_height):
-    """Load images/<filename>, scaled to `target_height` with its aspect kept."""
+def load_logo(filename, targetHeight):
+    """Load images/<filename>, scaled to `target_height` with its aspect kept.
+
+    @param: filename The path of the target image
+    @param: targetHeight The size in which the image is shrunk
+    """
     img = Image.open(os.path.join(SCRIPT_DIR, "images", filename))
     # Convert palette/other modes to RGBA so LANCZOS can interpolate real
     # color channels — otherwise it falls back to pixelated nearest-neighbor.
     img = img.convert("RGBA")
-    scale = target_height / img.height
-    new_size = (round(img.width * scale), target_height)
+    scale = targetHeight / img.height
+    new_size = (round(img.width * scale), targetHeight)
     img = img.resize(new_size, Image.LANCZOS)
     return ImageTk.PhotoImage(img)
 
 
 def add_logo(parent, img):
-    """Create a Label holding `img`, keeping a reference so Tk can't GC it."""
+    """Create a Label holding `img`, keeping a reference so Tk can't GC it.
+    
+    @param: parent The window containing the added logo
+    @param: img The logo to be added
+    """
     label = tk.Label(parent, image=img, bg=COLORS["bgc"])
-    label.image = img  # Tk only stores the image on the C side; hold a ref here.
+    label.image = img
+
     return label
 
 
@@ -221,7 +236,7 @@ def options_pane():
     # Build the form. entries[service][field] -> the StringVar holding its value.
     entries = {}
     for service, heading, fields in SETTINGS_FORM:
-        stored = API_KeyStore.get_credential(service) or {}
+        stored = get_api_key(service) or {}
         entries[service] = {}
 
         section = tk.Label(window,

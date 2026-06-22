@@ -1,0 +1,12 @@
+This is just to store prompts during development as to reduce clutter in Postman
+
+
+This is functioning hopefully as intended but not yet fully tested. Need to add parameters for date and figure out sorting by subsidiary
+{
+    "q": "WITH classified AS (SELECT CASE WHEN a.accttype IN ('Bank','AcctRec','OthCurrAsset','UnbilledRec') THEN 'Current Assets' WHEN a.accttype = 'FixedAsset' THEN 'Fixed Assets' WHEN a.accttype IN ('OthAsset','DeferExpense') THEN 'Other Assets' WHEN a.accttype IN ('AcctPay','CredCard','OthCurrLiab','DeferRevenue') THEN 'Current Liabilities' WHEN a.accttype = 'LongTermLiab' THEN 'Long-Term Liabilities' END AS classification, tal.amount AS amount FROM transactionaccountingline tal INNER JOIN account a ON tal.account = a.id WHERE tal.posting = 'T' AND a.accttype IN ('Bank','AcctRec','OthCurrAsset','FixedAsset','OthAsset','DeferExpense','UnbilledRec','AcctPay','CredCard','OthCurrLiab','LongTermLiab','DeferRevenue','Equity')) SELECT classification, SUM(amount) AS balance FROM classified GROUP BY classification ORDER BY classification"
+}
+
+WIP Filter by date
+{
+    "q": "WITH classified AS (SELECT CASE WHEN a.accttype IN ('Bank','AcctRec','OthCurrAsset','UnbilledRec') THEN 'Current Assets' WHEN a.accttype = 'FixedAsset' THEN 'Fixed Assets' WHEN a.accttype IN ('OthAsset','DeferExpense') THEN 'Other Assets' WHEN a.accttype IN ('AcctPay','CredCard','OthCurrLiab','DeferRevenue') THEN 'Current Liabilities' WHEN a.accttype = 'LongTermLiab' THEN 'Long-Term Liabilities' END AS classification, tal.amount AS amount FROM transactionaccountingline tal INNER JOIN account a ON tal.account = a.id WHERE tal.posting = 'T' AND ) SELECT classification, SUM(amount) AS balance FROM classified GROUP BY classification ORDER BY classification"
+}
