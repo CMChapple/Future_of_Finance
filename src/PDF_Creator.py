@@ -83,20 +83,22 @@ tableStyle = [
     ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
     ("LEFTPADDING",   (0, 0), (-1, -1), 8),
     ("RIGHTPADDING",  (0, 0), (-1, -1), 8),
+    ("ROWBACKGROUNDS", (0, 1), (-1, -1), [COLORS["white"], COLORS["grey"]]),
 ]
+tableOrigin = tableStyle[:]
 
 def buildTable(df):
-    """Append (category, balance) rows to tableData and bold any subtotal rows.
-
-    `rows` is any iterable of 2-item sequences — no pandas required, e.g.
-        [("Current Assets", 7230200.43), ("Total Assets", 7293215.43), ...]
-    The caller turns its DataFrame into this with:
-        list(zip(df["category"], df["balance"]))
-    """
-    tableData = [['Account Category', 'Amount']]
+    tableStyle = tableOrigin[:]
+    tableData = []
     subtotalRows = []
+    tableData.append(df.columns.values.tolist())
+    print(type(tableData))
+    print(type(tableData[0]))
+    print(type(tableData[0][0]))
+    for i in range(len(tableData[0])):
+        tableData[0][i] = tableData[0][i].title()
     for _, row in df.iterrows():
-        tableData.append([row["category"], currency(row["balance"])])
+        tableData.append(row.tolist())
         if str(row["category"]).startswith("Total"):
             subtotalRows.append(len(tableData) - 1)
     # Set each subtotal row apart: bold, with the header palette inverted.
@@ -108,8 +110,7 @@ def buildTable(df):
     # margins) so it occupies the page. 70/30 favors the category labels over
     # the amount column.
     frameWidth = PAGE_WIDTH - doc.leftMargin - doc.rightMargin
-    return Table(tableData, colWidths=[frameWidth * 0.7, frameWidth * 0.3],
-                 style=tableStyle)
+    return Table(tableData, style=tableStyle) # colWidths=[frameWidth * 0.7, frameWidth * 0.3]
 
 
 # A list to allow programatic selection of styles

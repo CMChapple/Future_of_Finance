@@ -19,35 +19,31 @@ def build_netsuite_auth(options=options):
 netsuite_authorization = build_netsuite_auth(options)
 url = f"https://{options["accountNumber"]}.suitetalk.api.netsuite.com/services/rest/query/v1/suiteql"
 
-def query(query, *, 
+def query(prompt, *, 
           auth=netsuite_authorization, target="items", 
           hasLinks=False, limit=1000, page=0, getAll=True):
     
-    headers = {"Content-Type": "application/json", "Prefer": "transient"}
-    response = requests.request(
-        "POST", f"{url}?limit={limit}&offset={page*limit}", auth=auth, headers=headers, json={"q": query}, timeout=30
-    )
+    kwargs = {"prompt":prompt ,"auth":auth, "target":target, "hasLinks":hasLinks, "limit":limit, "page": page+1, "getAll":getAll}
 
-    output = response.json()
+    headers = {"Content-Type": "application/json", "Prefer": "transient"}
+    output = requests.request(
+        "POST", f"{url}?limit={limit}&offset={page*limit}", auth=auth, headers=headers, json={"q": prompt}, timeout=30
+    ).json()
+    print(len(output["items"]))
 
     result = []
 
-    def addResults(result):
-        if (target == 'items' and not hasLinks):
-            for i in range(0,len(output[target])):
-                output[target][i].pop('links')
-            result += output[target]
-        elif target == None:
-            return output
-        else:
-            result += output[target]
-        return result
-    print(output)
-    result = addResults(result)
-    while output["hasMore"] and getAll:
-        page = page + 1
-        response = requests.request(
-            "POST", f"{url}?limit={limit}&offset={page*limit}", auth=auth, headers=headers, json={"q": query}, timeout=30
-        )
-        result = addResults(result)
+    if (target == 'items' and not hasLinks):
+        for i in range(0,len(output[target])):
+            output[target][i].pop('links')
+        result += output[target]
+    elif target == None:
+        result += output
+    else:
+        result += output[target]
+
+    if bool(output["hasMore"]) and getAll:
+        print(f"query {page} done")
+        result += query(**kwargs)
+
     return result

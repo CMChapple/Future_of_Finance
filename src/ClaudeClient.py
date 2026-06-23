@@ -9,10 +9,11 @@ import anthropic
 import API_KeyStore
 
 # Default model for the app. Opus 4.8 is Anthropic's most capable model.
-DEFAULT_MODEL = "claude-opus-4-8"
+DEFAULT_MODEL = 1
+DEFAULT_THINKING = 0
 
 # Streaming is used for responses, so we can give the model generous room.
-DEFAULT_MAX_TOKENS = 1000
+DEFAULT_MAX_TOKENS = 500
 
 
 class MissingAPIKeyError(Exception):
@@ -53,7 +54,7 @@ def test_connection():
         return False, f"API error ({exc.status_code}): {exc.message}"
 
 
-def ask(prompt, *, system=None, model=DEFAULT_MODEL, max_tokens=DEFAULT_MAX_TOKENS):
+def ask(prompt, *, system=None, modelLevel=DEFAULT_MODEL, max_tokens=DEFAULT_MAX_TOKENS, thinkingLevel=DEFAULT_THINKING):
     """Send a single prompt to Claude and return the response text.
 
     Streams the response (recommended for long outputs) and returns the full
@@ -61,11 +62,16 @@ def ask(prompt, *, system=None, model=DEFAULT_MODEL, max_tokens=DEFAULT_MAX_TOKE
     lets anthropic.* exceptions propagate so callers can handle them.
     """
     client = _build_client()
+    models = ["claude-haiku-4-5", 
+              "claude-sonnet-4-6", 
+              "claude-opus-4-8"]
+    thinking = ["disabled", "enabled", "adaptive"]
+
 
     kwargs = {
-        "model": model,
+        "model": models[modelLevel],
         "max_tokens": max_tokens,
-        "thinking": {"type": "adaptive"},
+        "thinking": {"type": thinking[thinkingLevel]},
         "messages": [{"role": "user", "content": prompt}],
     }
     if system:

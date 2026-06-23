@@ -31,6 +31,8 @@ COLORS = {
     "fgc":  "#%02x%02x%02x" % (149, 203, 180),  # Default foreground / accent
     "fgcb": "#%02x%02x%02x" % (149 + COLOR_OFFSET, 203 + COLOR_OFFSET, 180 + COLOR_OFFSET),  # Brighter (hover)
     "fgcd": "#%02x%02x%02x" % (149 - COLOR_OFFSET, 203 - COLOR_OFFSET, 180 - COLOR_OFFSET),  # Darker
+    "white": "#ffffff",
+    "grey": "#e2e2e2",
 }
 
 BASE_FONT = "Proxima Nova"   # Default font family used throughout the UI
