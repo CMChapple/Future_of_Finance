@@ -3,7 +3,7 @@
 """
 @author: Christopher Chapple
 @credits: Christopher Chapple, Serhii Tymoshenko
-@version 0.26.6.18
+@version 0.26.6.24
 @maintainer: Christopher Chapple
 @email: christopher@cloudoingood.com
 @status Development
@@ -18,24 +18,13 @@ import os
 import tkinter as tk
 from tkinter import ttk
 from PIL import Image, ImageTk, ImageDraw
+from HealthCheck import main as healthcheck
+from NetSuiteClient import query
+from Styles import COLORS, BASE_FONT
 
 # Directory holding this script, used to build reliable paths to assets.
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
-
-# Central color palette so the whole UI can be re-themed from one place.
-COLOR_OFFSET = 20
-COLORS = {
-    "bgc":  "#%02x%02x%02x" % (24, 51, 51),     # Default background
-    "bgd":  "#%02x%02x%02x" % (14, 31, 31),     # Darker bg, used as the border frame
-    "fgc":  "#%02x%02x%02x" % (149, 203, 180),  # Default foreground / accent
-    "fgcb": "#%02x%02x%02x" % (149 + COLOR_OFFSET, 203 + COLOR_OFFSET, 180 + COLOR_OFFSET),  # Brighter (hover)
-    "fgcd": "#%02x%02x%02x" % (149 - COLOR_OFFSET, 203 - COLOR_OFFSET, 180 - COLOR_OFFSET),  # Darker
-    "white": "#ffffff",
-    "grey": "#e2e2e2",
-}
-
-BASE_FONT = "Proxima Nova"   # Default font family used throughout the UI
 
 PAD = 20    # Padding from the window edge for border-aligned objects
 GAP = 10    # Gap between border-aligned objects
@@ -43,8 +32,7 @@ GAP = 10    # Gap between border-aligned objects
 CORNER_RADIUS = 12   # Edge radius for rounded buttons
 CARD_RADIUS = 24     # Edge radius for the inner border "card"
 
-WIN_W, WIN_H = 500, 300   # Main window dimensions
-BORDER_PAD = 10           # Inset of the inner "card" from the window edge
+
 
 
 def make_round_rect_image(width, height, radius, color, ss=4):
@@ -121,24 +109,54 @@ def make_button(parent, width, height, radius, text, command, font_size=12):
                     lambda e: command())
     canvas.tag_bind("all", "<Enter>", 
                     lambda e: canvas.itemconfig(bg_item, image=img_hover))
-    canvas.tag_bind("all", "<Leave>", 
+    canvas.tag_bind("all", "<Leave>",
                     lambda e: canvas.itemconfig(bg_item, image=img_normal))
     return canvas
 
 
+def make_placeholder_entry(parent, placeholder, width, textvariable=None):
+    """A themed Entry that shows greyed placeholder text until focused/filled.
+
+    tk.Entry has no native placeholder, so we manage it: the placeholder is
+    drawn in the dim fg color and cleared on focus; if left empty, it returns.
+    """
+    entry = tk.Entry(parent, textvariable=textvariable, width=width,
+                     bg=COLORS["bgc"], fg=COLORS["fgc"],
+                     insertbackground=COLORS["fgc"], justify="center")
+    entry.showing_placeholder = True
+
+    def show_placeholder():
+        entry.delete(0, "end")
+        entry.insert(0, placeholder)
+        entry.config(fg=COLORS["fgcd"])
+        entry.showing_placeholder = True
+
+    def on_focus_in(event):
+        if entry.showing_placeholder:
+            entry.delete(0, "end")
+            entry.config(fg=COLORS["fgc"])
+            entry.showing_placeholder = False
+
+    def on_focus_out(event):
+        if not entry.get():
+            show_placeholder()
+
+    entry.bind("<FocusIn>", on_focus_in)
+    entry.bind("<FocusOut>", on_focus_out)
+    show_placeholder()
+    return entry
+
+
 def health_check_window():
+
+    WIN_W, WIN_H = 600, 400   # Main window dimensions
+    BORDER_PAD = 10           # Inset of the inner "card" from the window edge
+
     """Open the data-collection window for the NetSuite Health Check script."""
     window = tk.Tk()
     window.title("Health Check")
     window.geometry("600x400")
     window.configure(bg=COLORS["bgc"])
-
-     # Root window: a darker bg shows through as the border frame around the card.
-    window = tk.Tk()
-    window.title("Future of Finance")
-    window.geometry(f"{WIN_W}x{WIN_H}")
-    window.resizable(False, False)
-    window.configure(bg=COLORS["bgd"])
 
     # ttk widgets ignore bg/fg; they are themed through a Style object. The
     # "clam" theme honors these color options (the default macOS theme ignores most).
@@ -152,13 +170,12 @@ def health_check_window():
                     bordercolor=COLORS["fgc"],
                     lightcolor=COLORS["bgc"],
                     darkcolor=COLORS["bgc"])
-    # The "readonly" state overrides field/foreground colors, so re-map them too.
     style.map("Finance.TCombobox",
               fieldbackground=[("readonly", COLORS["bgc"])],
               foreground=[("readonly", COLORS["fgc"])],
               selectbackground=[("readonly", COLORS["bgc"])],
               selectforeground=[("readonly", COLORS["fgc"])])
-
+    
     ############################ BORDER FRAME ############################
     # A rounded "card" in the normal bg color, inset from the darker window bg.
     # Drawn first and lowered so every other widget sits on top of it.
@@ -170,143 +187,117 @@ def health_check_window():
     border_canvas.create_image(BORDER_PAD, BORDER_PAD, anchor="nw", image=card_img)
 
     tk.Misc.lower(border_canvas)
-
+    
     ############################ WINDOW TITLE ############################
     title_label = tk.Label(window,
-                           text="The Future of Finance",
+                           text="Financial Health Check",
                            bg=COLORS["bgc"],
                            fg=COLORS["fgc"],
                            font=(BASE_FONT, 36, "bold"))
-    title_label.pack(pady=(60, 30))
+    title_label.pack(pady=(30, 20))
 
+    ############################ INPUT FORM ############################
+    # All inputs live in one 2-column grid: column 0 = labels, column 1 = field.
+    # Multi-dropdown rows (the two dates) put their dropdowns in a sub-frame so
+    # they occupy that single field column without disturbing column widths.
+    form = tk.Frame(window, bg=COLORS["bgc"])
+    form.pack(pady=10)
 
-    window.mainloop()
+    def grid_label(text, row):
+        """Place a themed, left-aligned label in column 0 of the given row."""
+        label = tk.Label(form, text=text, anchor="w", bg=COLORS["bgc"],
+                         fg=COLORS["fgc"], font=(BASE_FONT, 12))
+        label.grid(row=row, column=0, sticky="w", padx=(0, GAP), pady=GAP // 2)
+        return label
 
+    def date_field(row, day_var, month_var, year_var):
+        """Build day/month/year entry boxes inside column 1 of the row."""
+        frame = tk.Frame(form, bg=COLORS["bgc"])
+        frame.grid(row=row, column=1, sticky="w", pady=GAP // 2)
+        day_e = make_placeholder_entry(frame, "DD", 5, day_var)
+        day_e.pack(side="left", padx=(0, GAP))
+        month_e = make_placeholder_entry(frame, "MM", 5, month_var)
+        month_e.pack(side="left", padx=(0, GAP))
+        year_e = make_placeholder_entry(frame, "YYYY", 6, year_var)
+        year_e.pack(side="left")
+        return day_e, month_e, year_e
 
-# Credential form layout, grouped by service. Each field is
-# (store_field, label, is_secret); store_field matches API_KeyStore's field
-# names so the form maps straight onto get_credential/set_credential. Secret
-# fields render masked. The account id is not masked — it doubles as the OAuth
-# realm and is harmless to show.
-SETTINGS_FORM = [
-    ("anthropic", "Anthropic", [
-        ("api_key", "API Key", True),
-    ]),
-    ("netsuite", "NetSuite (OAuth 1.0a)", [
-        ("account_id",      "Account ID",      False),
-        ("consumer_key",    "Consumer Key",    True),
-        ("consumer_secret", "Consumer Secret", True),
-        ("token_id",        "Token ID",        True),
-        ("token_secret",    "Token Secret",    True),
-    ]),
-]
+    # --- Row 0: As of date ---
+    day_var = tk.StringVar()
+    month_var = tk.StringVar()
+    year_var = tk.StringVar()
+    grid_label("As of:", 0)
+    day_dropdown, month_dropdown, year_dropdown = date_field(0, day_var, month_var, year_var)
 
+    # --- Row 1: Fiscal year start ---
+    fy_day_var = tk.StringVar()
+    fy_month_var = tk.StringVar()
+    fy_year_var = tk.StringVar()
+    grid_label("Fiscal year start:", 1)
+    fy_day_dropdown, fy_month_dropdown, fy_year_dropdown = date_field(
+        1, fy_day_var, fy_month_var, fy_year_var)
 
-def options_pane():
-    """Open the settings window for entering service credentials.
+    # --- Row 2: Subsidiary (populated live from NetSuite) ---
+    subsidiaries = ["Consolidated"]
+    subsidiaries += [row["name"] for row in query("SELECT name FROM subsidiary s")]
+    subsidiary_var = tk.StringVar()
+    grid_label("Subsidiary:", 2)
+    subsidiary_dropdown = ttk.Combobox(form, textvariable=subsidiary_var,
+                                       values=subsidiaries, state="readonly",
+                                       style="Finance.TCombobox", width=25)
+    subsidiary_dropdown.set("Select")
+    subsidiary_dropdown.grid(row=2, column=1, sticky="w", pady=GAP // 2)
 
-    Renders a labeled form per service (see SETTINGS_FORM), pre-filled with any
-    stored values, and writes changes back through API_KeyStore. A service whose
-    fields are all left blank is skipped, so saving one service never clears
-    another.
-    """
-    window = tk.Tk()
-    window.title("Settings")
-    window.geometry("520x600")
-    window.resizable(False, False)
-    window.configure(bg=COLORS["bgc"])
+    # --- Row 3: Directory ---
+    dir_var = tk.StringVar()
+    grid_label("Directory:", 3)
+    dir_entry = tk.Entry(form, textvariable=dir_var, width=28,
+                         bg=COLORS["bgc"], fg=COLORS["fgc"],
+                         insertbackground=COLORS["fgc"])  # caret color
+    dir_entry.grid(row=3, column=1, sticky="we", pady=GAP // 2)
 
-    # ttk widgets ignore bg/fg; theme the Entry through a Style, matching the
-    # combobox styling used elsewhere.
-    style = ttk.Style()
-    style.theme_use("clam")
-    style.configure("Finance.TEntry",
-                    fieldbackground=COLORS["bgc"],
-                    foreground=COLORS["fgc"],
-                    insertcolor=COLORS["fgc"],   # the text caret
-                    bordercolor=COLORS["fgc"],
-                    lightcolor=COLORS["bgc"],
-                    darkcolor=COLORS["bgc"])
+    # --- Row 4: Currency + multi-currency toggle ---
+    currencies = ["GBP (\u00A3)", "USD ($)", "EUR (\u20AC)", "CAD ($)", "AUD ($)", "JPY (\u00A5)"]
+    currency_var = tk.StringVar()
+    grid_label("Currency:", 4)
+    currency_field = tk.Frame(form, bg=COLORS["bgc"])
+    currency_field.grid(row=4, column=1, sticky="w", pady=GAP // 2)
+    currency_dropdown = ttk.Combobox(currency_field, textvariable=currency_var,
+                                     values=currencies, state="readonly",
+                                     style="Finance.TCombobox", width=12)
+    currency_dropdown.set("Select")
+    currency_dropdown.pack(side="left", padx=(0, GAP))
+    multi_currency_var = tk.BooleanVar()
+    multi_currency_check = tk.Checkbutton(currency_field, text="Multi-currency",
+                                          variable=multi_currency_var,
+                                          bg=COLORS["bgc"], fg=COLORS["fgc"],
+                                          selectcolor=COLORS["bgc"],
+                                          activebackground=COLORS["bgc"],
+                                          activeforeground=COLORS["fgc"],
+                                          font=(BASE_FONT, 12))
+    multi_currency_check.pack(side="left")
 
-    title_label = tk.Label(window,
-                           text="Settings",
-                           bg=COLORS["bgc"],
-                           fg=COLORS["fgc"],
-                           font=(BASE_FONT, 24, "bold"))
-    title_label.pack(pady=(PAD, GAP))
-
-    # Build the form. entries[service][field] -> the StringVar holding its value.
-    entries = {}
-    for service, heading, fields in SETTINGS_FORM:
-        stored = get_api_key(service) or {}
-        entries[service] = {}
-
-        section = tk.Label(window,
-                           text=heading,
-                           bg=COLORS["bgc"],
-                           fg=COLORS["fgc"],
-                           font=(BASE_FONT, 14, "bold"))
-        section.pack(anchor="w", padx=PAD, pady=(GAP, 2))
-
-        for field, label_text, is_secret in fields:
-            row = tk.Frame(window, bg=COLORS["bgc"])
-            row.pack(fill="x", padx=PAD, pady=2)
-
-            tk.Label(row,
-                     text=label_text,
-                     bg=COLORS["bgc"],
-                     fg=COLORS["fgc"],
-                     width=16,
-                     anchor="w",
-                     font=(BASE_FONT, 11)).pack(side="left")
-
-            var = tk.StringVar(value=stored.get(field, ""))
-            entry = ttk.Entry(row,
-                              textvariable=var,
-                              style="Finance.TEntry",
-                              show="•" if is_secret else "")
-            entry.pack(side="left", fill="x", expand=True)
-            entries[service][field] = var
-
-    # Status line for save feedback.
-    status_var = tk.StringVar(value="")
-    status_label = tk.Label(window,
-                            textvariable=status_var,
-                            bg=COLORS["bgc"],
-                            fg=COLORS["fgc"],
-                            wraplength=WIN_W,
-                            font=(BASE_FONT, 10))
-    status_label.pack(pady=(GAP, 0))
-
-    def save():
-        """Persist each service whose form has any value; report the outcome."""
-        saved, errors = [], []
-        for service, heading, fields in SETTINGS_FORM:
-            values = {f: entries[service][f].get().strip() for f, _, _ in fields}
-            if not any(values.values()):
-                continue  # Untouched section — leave whatever is stored as-is.
-            try:
-                API_KeyStore.set_credential(service, **values)
-                saved.append(heading)
-            except ValueError as exc:
-                errors.append(str(exc))
-
-        if errors:
-            status_var.set(" ".join(errors))
-        elif saved:
-            status_var.set("Saved: " + ", ".join(saved) + ".")
-        else:
-            status_var.set("Nothing to save.")
-
-    btn_w, btn_h = 160, 48
-    save_button = make_button(window, btn_w, btn_h, CORNER_RADIUS,
-                              "Save", save)
-    save_button.pack(pady=30)
+    ############################ ENTER BUTTON ############################
+    # Wrap the call in a lambda so runThis fires ON CLICK, not when the button
+    # is built. The .get() calls then read the user's actual selections.
+    healthCheckButton = make_button(window, 160, 48, CORNER_RADIUS,
+                                    "Enter",
+                                    lambda: healthcheck(
+                                        [day_dropdown.get(), month_dropdown.get(), year_dropdown.get()],
+                                        currency_dropdown.get(),
+                                        [fy_day_dropdown.get(), fy_month_dropdown.get(), fy_year_dropdown.get()],
+                                        dir_entry.get(),
+                                        subsidiary_dropdown.get()
+                                    ))
+    healthCheckButton.pack(pady=20)
 
     window.mainloop()
-
 
 def main():
+
+    WIN_W, WIN_H = 500, 300   # Main window dimensions
+    BORDER_PAD = 10           # Inset of the inner "card" from the window edge
+
     # Root window: a darker bg shows through as the border frame around the card.
     window = tk.Tk()
     window.title("Future of Finance")
@@ -362,8 +353,8 @@ def main():
                             style="Finance.TCombobox",
                             width=40)
     dropdown["values"] = ["Health Check",
-                          "Option 2",
-                          "Option 3",
+                          "Trial Balance",
+                          "Cash Flow",
                           "Option 4",
                           "Option 5"]
     dropdown.set("Select a Script")  # prompt text shown until a choice is made
@@ -418,7 +409,7 @@ def main():
     ########################### SETTINGS BUTTON ###########################    
     set_w, set_h = btn_w // 2, btn_h // 2
     settings_button = make_button(window, set_w, set_h, CORNER_RADIUS // 2,
-                                  "Settings", options_pane, font_size=8)
+                                  "Settings", lambda: None, font_size=8)
     settings_button.place(relx=1, rely=0.0, x=-PAD, y=PAD, anchor="ne")
 
     window.mainloop()

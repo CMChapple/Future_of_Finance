@@ -2,7 +2,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.enums import TA_CENTER
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Table, TableStyle
-from GUI import COLORS
+from Styles import COLORS
 from pandas import DataFrame
 
 
@@ -12,13 +12,9 @@ PAGE_WIDTH, PAGE_HEIGHT = A4
 # Height of the banner that sits behind the title, in points.
 BANNER_HEIGHT = 100
 
-subsidiary = "UK Parent Company"
 symbol = "\u00A3"
 
-doc = SimpleDocTemplate("HealthCheck.pdf", pagesize=A4, topMargin=30)
 
-doc.topMargin, doc.bottomMargin = 32, 32
-doc.rightMargin, doc.leftMargin  = 50, 50
 
 def draw_first_page(canvas, doc):
     """Draw a teal banner across the top of page 1.
@@ -37,38 +33,23 @@ def draw_first_page(canvas, doc):
     canvas.restoreState()
 
 def currency(amount):
-    return f"{symbol}{abs(amount):,.2f}"
+    print(amount)
+    return f"{symbol}{amount:,.2f}"
+def percentage(prob):
+    return f"{prob*100:.2f}%"
 
 styles = getSampleStyleSheet()
 
-# "Subtitle" isn't a built-in sample style, so register our own. parent=Title
-# inherits the centered alignment + font as a starting point; we just shrink
-# it, recolor it, and add space before the body. (textColor takes 0-1 floats
-# or a hex string — NOT a 0-255 tuple.)
+styles["Normal"].spaceAfter = 12 # Creates a space after paragraphs
+
+# Adds a new style for the subheader
 styles.add(ParagraphStyle(
     name="Subtitle",
     parent=styles["Title"],
     fontSize=13,
     leading=16,
     spaceAfter=36,
-    textColor="#ffffff",
-))
-
-styles.add(ParagraphStyle(
-    name="Truthity",
-    parent=styles["Normal"],
-    fontSize=11,
-    leading=16,
-    spaceAfter=36,
-    textColor="#838383",
-))
-
-# A centered variant of Heading1 (the base style stays left-aligned for the
-# other headings). alignment=TA_CENTER is the only difference.
-styles.add(ParagraphStyle(
-    name="Centered",
-    parent=styles["Normal"],
-    alignment=TA_CENTER,
+    textColor="#e6e6e6",
 ))
 
 tableStyle = [
@@ -85,12 +66,23 @@ tableStyle = [
     ("RIGHTPADDING",  (0, 0), (-1, -1), 8),
     ("ROWBACKGROUNDS", (0, 1), (-1, -1), [COLORS["white"], COLORS["grey"]]),
 ]
+
 tableOrigin = tableStyle[:]
 
-def buildTable(df):
+
+
+def buildTable(df: DataFrame):
+    """
+    Creates a table with formatting from a Pandas Dataframe object. Rows that start with the keyword "Total" will be emphasized.
+
+    :param df: A Dataframe containing data to be converted
+    :returns: Formatted, containing all the data of the inputed DataFrame
+    :rtype: Table
+    """
     tableStyle = tableOrigin[:]
     tableData = []
     subtotalRows = []
+
     tableData.append(df.columns.values.tolist())
     print(type(tableData))
     print(type(tableData[0]))
@@ -110,23 +102,57 @@ def buildTable(df):
     # margins) so it occupies the page. 70/30 favors the category labels over
     # the amount column.
     frameWidth = PAGE_WIDTH - doc.leftMargin - doc.rightMargin
-    return Table(tableData, style=tableStyle) # colWidths=[frameWidth * 0.7, frameWidth * 0.3]
+    table = Table(tableData, style=tableStyle, spaceAfter=12) # colWidths=[frameWidth * 0.7, frameWidth * 0.3]
+    # spaceAfter is a Flowable attribute (in points), so the layout engine leaves
+    # 6pt of room below every table — no manual Spacer needed.
+    table.spaceAfter = 6
+    return table
 
 
 # A list to allow programatic selection of styles
 styleMap = [styles["Title"], styles["Subtitle"], styles["Heading1"], styles["Heading2"], styles["Heading3"], styles["Normal"]]
-# Recursively Builds the story from an array of strings
-def buildStory(inputStory, story=None, layer=0):
+
+def buildStory(inputStory: list, story: list =None, layer=0):
+    """Takes the multidimensional list of Strings (paragraphs and headers) and Dataframes (tables) as an input and converts it into a one dimensional list of Platypus objects based on dimension through recursion. 
+
+    Allows for files to pass stories without importing extra libraries and makes story creation appear as a readable hirearchy 
+    
+    :param inputStory: A list of String and Dataframe objects to be displayed
+    :param story: A list object that collects objects top down
+    :param layer: An int that stores the current recursive step
+
+    :returns: A list of Platypus objects
+    :rtype: list
+    """
     for item in inputStory:
+        # If the item is a string, then make it a Paragraph
         if type(item) == str:
-            story += [Paragraph(item, styleMap[layer])]
+            if "<p>" in item:   # Check for multi paragraph string
+                for paragraph in item.split("</p>"):
+                    # Strip spacing, then remove the leftover marker
+                    entry = paragraph.strip().strip("<p>")
+                    story += [Paragraph(entry, styleMap[layer])]
+            else:
+                story += [Paragraph(item, styleMap[layer])]
+
+        # If the item is a DataFrame, then build a table out of it
         if type(item) == DataFrame:
             table = buildTable(item)
             story += [table]
+
+        # If the item is a list then enter it as a parameter with +1 layer
         if type(item) == list:
             buildStory(item, story, layer + 1)
+    
     return story
 
-def buildPDF(story):
+
+def buildPDF(story, path="HealthCheck.pdf"):
+
+    # Handles the canvas creation
+    doc = SimpleDocTemplate(path, pagesize=A4, topMargin=30)
+    doc.topMargin, doc.bottomMargin = 32, 32
+    doc.rightMargin, doc.leftMargin  = 50, 50
+
     story = buildStory(story, [])
     doc.build(story, onFirstPage=draw_first_page)
