@@ -1,9 +1,13 @@
-# import API_KeyStore
-# from ClaudeClient import ask
+from sys import path
+path.append(path[0].rstrip("/scratch") + "/src")
+
+from ClaudeClient import ask
 from NetSuiteClient import query
 import time
 from ClaudeClient import ask
 from HealthCheck import main as hc
+import pandas as pd
+
 # from HealthCheck import df
 
 def timeTrial(reps=3, log=10, floor=1, scale=4):
@@ -29,8 +33,16 @@ def recordTime(execute, kwargs):
     execute(**kwargs)
     end = time.time()
     length = end - start
-    print("Code finished in", length, "seconds")
+    return length
 
+def hcTimeTrial(reps = 100):
+    kwargs = {"date": ["11", "6", "2026"], "currencyType": "GBP (\u00A3)", "fy": ["1", "4", "2026"], "directory":"", "subsidiary":"Consolidated"}
+    times = pd.Series()
+    for i in range(reps):
+        print(i)
+        a = recordTime(hc,kwargs)
+        times._set_value(i, a)
+    print(times.describe())
+    print(times)
 
-kwargs = {"date": ["11", "6", "2026"], "currencyType": "GBP (\u00A3)", "fy": ["1", "4", "2026"], "directory":"", "subsidiary":"Consolidated"}
-recordTime(hc, kwargs)
+# hcTimeTrial()

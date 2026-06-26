@@ -50,7 +50,7 @@ def make_round_rect_image(width:int, height:int, radius:int, color:str, ss=4):
     :param radius: The radius or roundedness of the rectangle edge
     :type radius: int
 
-    :param color: The hexidecimal code for the fill color
+    :param color: The hexadecimal code for the fill color
     :type color: str
 
     :param ss: The supersampling factor, decides how smooth an image is while shrinking in exchange for higher render costs.

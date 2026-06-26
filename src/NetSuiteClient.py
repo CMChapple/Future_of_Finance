@@ -15,7 +15,6 @@ def build_netsuite_auth(options=options):
         signature_method="HMAC-SHA256",
     )
 
-print("Building Session...")
 session = requests.Session()
 netsuite_authorization = build_netsuite_auth()
 
@@ -28,7 +27,7 @@ def query(prompt: str, *,
     """
     A query interface for the NetSuite API.
 
-    :param query: An SQL query passed via String. Multiple line strings are supported. Indentation does not impact performance in any way
+    :param prompt: An SQL query passed via String. Multiple line strings are supported. Indentation does not impact performance in any way
     
     :param auth: An authorization, defaults to an auth built with hardcoded keys
     
@@ -48,31 +47,29 @@ def query(prompt: str, *,
 
     headers = {"Content-Type": "application/json", "Prefer": "transient"}
 
-    if session:
-        output = session.post(
-            f"{url}?limit={limit}&offset={page*limit}", auth=auth, headers=headers, json={"q": prompt}, timeout=30
-        ).json()
-    else:
-        print("##### SESSION FAILED #####")
-        output = requests.request(
-            "POST", f"{url}?limit={limit}&offset={page*limit}", auth=auth, headers=headers, json={"q": prompt}, timeout=30
-        ).json()
+    output = session.post(
+        f"{url}?limit={limit}&offset={page*limit}",
+        auth=auth, headers=headers, json={"q": prompt}, timeout=30
+    ).json()
 
     result = []
     try:
-        if (target == 'items' and not hasLinks):
-            for i in range(0,len(output[target])):
+        if target == 'items' and not hasLinks:
+            for i in range(0, len(output[target])):
                 output[target][i].pop('links')
             result += output[target]
-        elif target == None:
+        elif target is None:
             result += output
         else:
             result += output[target]
 
         if bool(output["hasMore"]) and getAll:
-            print(f"query {page} done")
             result += query(**kwargs)
-    except:
+    except Exception as exc:
+        # NetSuite returns its error detail in the JSON body, so surface both
+        # the exception and that body rather than swallowing them — this is
+        # where SuiteQL syntax errors actually show up.
+        print(f"NetSuite query failed: {exc}")
         print(output)
 
     return result

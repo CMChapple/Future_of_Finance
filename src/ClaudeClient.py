@@ -6,13 +6,19 @@ key is pulled from api_key_store rather than hardcoded.
 """
 
 import anthropic
-import API_KeyStore
+import API_KeyStore as API_KeyStore
 
-# Default model for the app. Opus 4.8 is Anthropic's most capable model.
-DEFAULT_MODEL = 1
-DEFAULT_THINKING = 0
+# Selectable models and thinking modes, indexed from 0 (lightest) upward, so a
+# caller scales capability with a single integer rather than a magic string.
+MODELS = ["claude-haiku-4-5", "claude-sonnet-4-6", "claude-opus-4-8"]
+THINKING_TYPES = ["disabled", "enabled", "adaptive"]
 
-# Streaming is used for responses, so we can give the model generous room.
+# Defaults as indices into the lists above. Sonnet with thinking off is the
+# app default: fast, and capable enough for the report's narrative section.
+DEFAULT_MODEL = 1       # claude-sonnet-4-6
+DEFAULT_THINKING = 0    # disabled
+
+# Modest cap — the insights section is only a few short paragraphs.
 DEFAULT_MAX_TOKENS = 500
 
 
@@ -39,7 +45,7 @@ def test_connection():
     try:
         client = _build_client()
         client.messages.create(
-            model=DEFAULT_MODEL,
+            model=MODELS[DEFAULT_MODEL],
             max_tokens=8,
             messages=[{"role": "user", "content": "ping"}],
         )
@@ -62,16 +68,11 @@ def ask(prompt, *, system=None, modelLevel=DEFAULT_MODEL, max_tokens=DEFAULT_MAX
     lets anthropic.* exceptions propagate so callers can handle them.
     """
     client = _build_client()
-    models = ["claude-haiku-4-5", 
-              "claude-sonnet-4-6", 
-              "claude-opus-4-8"]
-    thinking = ["disabled", "enabled", "adaptive"]
-
 
     kwargs = {
-        "model": models[modelLevel],
+        "model": MODELS[modelLevel],
         "max_tokens": max_tokens,
-        "thinking": {"type": thinking[thinkingLevel]},
+        "thinking": {"type": THINKING_TYPES[thinkingLevel]},
         "messages": [{"role": "user", "content": prompt}],
     }
     if system:

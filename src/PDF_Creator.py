@@ -66,10 +66,10 @@ tableOrigin = tableStyle[:]
 
 def buildTable(dataframe: DataFrame):
     """
-    Creates a table with formatting from a Pandas Dataframe object. Rows that start with the keyword "Total" will be emphasized.
+    Creates a table with formatting from a Pandas DataFrame object. Rows that start with the keyword "Total" will be emphasized.
 
-    :param df: A Dataframe containing data to be converted
-    :returns: Formatted, containing all the data of the inputed DataFrame
+    :param dataframe: A DataFrame containing data to be converted
+    :returns: A Table containing all the data of the input DataFrame
     :rtype: Table
     """
     tableStyle = tableOrigin[:]
@@ -104,13 +104,13 @@ def buildTable(dataframe: DataFrame):
     return table
 
 
-# A list to allow programatic selection of styles
+# A list to allow programmatic selection of styles
 styleMap = [styles["Title"], styles["Subtitle"], styles["Heading1"], styles["Heading2"], styles["Heading3"], styles["Normal"]]
 
 def buildStory(inputStory: list, story: list =None, layer=0):
     """Takes the multidimensional list of Strings (paragraphs and headers) and Dataframes (tables) as an input and converts it into a one dimensional list of Platypus objects based on dimension through recursion. 
 
-    Allows for files to pass stories without importing extra libraries and makes story creation appear as a readable hirearchy 
+    Allows for files to pass stories without importing extra libraries and makes story creation appear as a readable hierarchy
     
     :param inputStory: A list of String and Dataframe objects to be displayed
     :param story: A list object that collects objects top down

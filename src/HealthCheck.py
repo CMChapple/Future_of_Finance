@@ -8,16 +8,17 @@
 
 The Future of Finance — Health Check.
 
-A simple financial health check report. Makes several calls to Oracle's SuiteQL API to gather only the relevant data, then stores the data in a python readable format. After sending this information to Anthropic API to get a human readable insights section, all the colected data is sent onwards to download the formatted report.
+A simple financial health check report. Makes several calls to Oracle's SuiteQL API to gather only the relevant data, then stores the data in a python readable format. After sending this information to Anthropic API to get a human readable insights section, all the collected data is sent onwards to download the formatted report.
 """
 
 import pandas as pd
 from ClaudeClient import ask
-from NetSuiteClient import query
 from PDF_Creator import buildPDF
 from Styles import COLORS, currency, percentage
+import QueryHandler as q
+from concurrent.futures import ThreadPoolExecutor
 
-# Toggles wether to call Anthropic API which is timeconsuming or to run with previously generated output *for testing pruposes*
+# Toggles whether to call the Anthropic API (time-consuming) or run with previously generated output *for testing purposes*
 toggleAI = False
 
 
@@ -47,102 +48,30 @@ def main(date:str, currencyType:str, fy:str,
     """
 
 
-    ######################## VARIABLES DECLERATIONS ########################
+    ######################## VARIABLE DECLARATIONS ########################
     symbol = currencyType.split("(")[1].strip(")")  # "USD ($)" -> "$"
-    basis = "Accural"
     date = f"{date[0]}/{date[1]}/{date[2]}"
     fyDate = f"{fy[0]}/{fy[1]}/{fy[2]}"
 
-    ####################### SQL STATEMENT SHORTHANDS #######################
-    # Simplifies SQL by storing redundant statments in variables
-    subsidiary_search = ""
-    if subsidiary != "Consolidated":
-        subsidiary_id = query(
-            f"SELECT id FROM subsidiary WHERE name = '{subsidiary}'")[0]["id"]
-        subsidiary_search = f"AND tl.subsidiary = {subsidiary_id}"
+    subsidiary_id = q.getSubsidiary(subsidiary)
 
-    # The 
-    current_assets = "a.accttype IN ('Bank','AcctRec','OthCurrAsset','UnbilledRec')"
-    fixed_assets = "a.accttype = 'FixedAsset'"
-    other_assets = "a.accttype IN ('OthAsset','DeferExpense')"
-    current_liabilities = "a.accttype IN ('AcctPay','CredCard','OthCurrLiab','DeferRevenue')"
-    long_term = "a.accttype = 'LongTermLiab'"
-    net_Income = "a.accttype IN ('Income','OthIncome','Expense','OthExpense','COGS')"
-    retained_earnings = "a.accttype IN ('Income','OthIncome','Expense','OthExpense','COGS')"
-
-    # A shorthand for the Grouping statement that puts transactions into the categories we are looking for
-    classify = f"""(
-        SELECT CASE 
-            WHEN {current_assets}
-                THEN 'Current Assets' 
-            WHEN {fixed_assets}
-                THEN 'Fixed Assets' 
-            WHEN {other_assets}
-                THEN 'Other Assets' 
-            WHEN {current_liabilities}
-                THEN 'Current Liabilities' 
-            WHEN {long_term}
-                THEN 'Long-Term Liabilities' 
-        END AS"""
-    # The joined table that all of the queries use
-    joinedTable = """
-        transactionaccountingline tal 
-        INNER JOIN account a 
-            ON tal.account = a.id 
-        INNER JOIN transaction t 
-            ON tal.transaction = t.id 
-        INNER JOIN transactionline tl
-            ON tal.transaction = tl.transaction
-            AND tal.transactionline = tl.id
-    """
-    
     ################### ASSETS, LIABILITIES, AND EQUITY ###################
+    # getCategories returns the five balance-sheet category totals; Net Income
+    # and Retained Earnings need their own date windows, so they run separately.
+    # All four queries run concurrently — wall-clock is the slowest one.
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        f_summary   = ex.submit(q.getCategories,
+                                ["Current Assets", "Fixed Assets", "Other Assets", "Current Liabilities", "Long-Term Liabilities"],
+                                date, subsidiary_id)
+        f_netincome = ex.submit(q.getNetIncome, date, subsidiary_id, fyDate)
+        f_retained  = ex.submit(q.getRetainedEarnings, date, subsidiary_id, fyDate)
+        f_cats      = ex.submit(q.getSignificantAccounts, date, fyDate, subsidiary_id, 3)
 
-    ######## ASSETS AND LIABILITIES ########
-    print("Beginning Summary Query...\n")
-    summary = query(f"""
-        WITH classified AS {classify} category, 
-            tal.amount AS amount 
-        FROM {joinedTable}
-        WHERE 
-            tal.posting = 'T' 
-            AND t.trandate <= TO_DATE('{date}','DD/MM/YYYY') 
-            AND a.accttype IN ('Bank','AcctRec','OthCurrAsset','UnbilledRec','FixedAsset','OthAsset','DeferExpense','AcctPay','CredCard','OthCurrLiab','DeferRevenue','LongTermLiab')
-            {subsidiary_search})
-        SELECT 
-            category, 
-            ABS(SUM(amount)) AS amount 
-        FROM classified 
-        GROUP BY category""")
+    summary = f_summary.result()
+    summary += [{"category":"Net Income", "amount":f_netincome.result()[0]["net_income"]}]
+    summary += [{"category":"Retained Earnings", "amount":f_retained.result()[0]["retained_earnings"]}]
+    accounts = f_cats.result()
 
-    ############# NET INCOME #############
-    print("Beginning Net Income Query...\n")
-    netIncome = query(f"""
-        SELECT -1 * SUM(tal.amount) AS net_income 
-        FROM {joinedTable}
-        WHERE tal.posting = 'T' 
-            AND a.accttype IN ('Income','OthIncome','Expense','OthExpense','COGS') 
-            AND t.trandate >= TO_DATE('{fyDate}','DD/MM/YYYY')
-            AND t.trandate <= TO_DATE('{date}','DD/MM/YYYY')
-            {subsidiary_search}"""
-        )[0]["net_income"]
-
-    ########## RETAINED EARNINGS ##########
-    print("Beginning Retained Earnings Query...\n")
-    retainedEarnings = query(f"""
-        SELECT -1 * SUM(tal.amount) AS retained_earnings
-        FROM {joinedTable}
-        WHERE tal.posting = 'T'
-            AND ((a.accttype IN ('Income','OthIncome','Expense','OthExpense','COGS')
-                AND t.trandate < TO_DATE('{fyDate}','DD/MM/YYYY'))
-            OR (a.accttype = 'Equity'
-                AND t.trandate <= TO_DATE('{date}','DD/MM/YYYY')))
-            {subsidiary_search}""")[0]["retained_earnings"]
-
-    print("Queries Finished\n")
-
-    summary += [{'amount': netIncome, 'category': "Net Income"}]
-    summary += [{'amount': retainedEarnings, 'category': "Retained Earnings"}]
     df = pd.DataFrame(data=summary)
     df["amount"] = pd.to_numeric(df["amount"])
 
@@ -155,7 +84,7 @@ def main(date:str, currencyType:str, fy:str,
         index=[0,1,2])
     df = pd.concat([df.iloc[:3], totals.iloc[0:1], df.iloc[3:5], totals.iloc[1:2], df.iloc[5:], totals.iloc[2:3]]).reset_index(drop=True)
 
-    print("\nData Processed:\n", df)
+    # print("\nData Processed:\n", df)
 
     posSum = pd.DataFrame(df.loc[:,"amount"]).set_index(df["category"])
 
@@ -163,59 +92,6 @@ def main(date:str, currencyType:str, fy:str,
     sigAcc = []
     """A list of accounts that hold a significant proportion of their respective category"""
 
-    asOf = f"t.trandate <= TO_DATE('{date}','DD/MM/YYYY')"
-
-    head = 3
-
-    prompt = f"""
-    WITH classified AS (
-        SELECT
-            CASE
-                WHEN {current_assets}      
-                    THEN 'Current Assets'
-                WHEN {fixed_assets}        
-                    THEN 'Fixed Assets'
-                WHEN {other_assets}        
-                    THEN 'Other Assets'
-                WHEN {current_liabilities} 
-                    THEN 'Current Liabilities'
-                WHEN {long_term} 
-                    THEN 'Long-Term Liabilities'
-                WHEN {net_Income} 
-                    AND t.trandate >= TO_DATE('{fyDate}','DD/MM/YYYY') 
-                    THEN 'Net Income'
-                WHEN {net_Income} 
-                    AND t.trandate <  TO_DATE('{fyDate}','DD/MM/YYYY') 
-                    THEN 'Retained Earnings'
-                WHEN a.accttype = 'Equity'
-                    THEN 'Retained Earnings'
-            END AS category,
-            a.accountsearchdisplayname AS account,
-            tal.amount AS amount
-        FROM {joinedTable}
-        WHERE tal.posting = 'T' AND {asOf} {subsidiary_search}
-    ),
-    aggregated AS (
-        SELECT category, account, 
-            ABS(SUM(amount)) AS amount
-        FROM classified
-        WHERE category IS NOT NULL
-        GROUP BY category, account
-    ),
-    ranked AS (
-        SELECT category, account, amount,
-            ROW_NUMBER() OVER (PARTITION BY category ORDER BY amount DESC) AS rn
-        FROM aggregated
-    )
-    SELECT account, category, amount
-    FROM ranked
-    WHERE rn <= {head}
-    ORDER BY category, amount DESC
-    """
-    
-    print("\nBeginning Catagorical Queries...")
-
-    accounts =  query(prompt)
     i = 0
     while i < len(accounts):
         cat = accounts[i]["category"]
@@ -235,20 +111,21 @@ def main(date:str, currencyType:str, fy:str,
 
     sigAcc = pd.DataFrame(data=sigAcc)
     sigAcc = sigAcc.iloc[:,[0,2,3,1]]
-    print(sigAcc)
+    # print(sigAcc)
 
 
+    current_assets = posSum.loc["Current Assets", "amount"]
+    current_liabilities = posSum.loc["Current Liabilities", "amount"]
 
-    total_assets      = posSum.loc["Total Assets", "amount"]
+    total_assets = posSum.loc["Total Assets", "amount"]
     currencyTotalAssets = currency(symbol, total_assets)
 
-    total_liabilities = abs(posSum.loc["Total Liabilities", "amount"])
+    total_liabilities = posSum.loc["Total Liabilities", "amount"]
     curLia = currency(symbol, total_liabilities)
 
     total_equity      = posSum.loc["Total Equity", "amount"]
     curEqu = currency(symbol, total_equity)
 
-    balanceText = ""
     balanced = currencyTotalAssets == currency(symbol, total_liabilities + total_equity)
     if balanced:
         balanceScript = f"""Your <b>Assets</b> ({currencyTotalAssets}) are equal to your <b>Liabilities</b> ({curLia}) plus your <b>Equity</b> ({curEqu}) which is {currency(symbol, total_liabilities + total_equity)}.""" 
@@ -260,16 +137,38 @@ def main(date:str, currencyType:str, fy:str,
         verdict_color = "#D10000"
 
 
-    ratio = total_assets / total_liabilities
+    ratio = current_assets / current_liabilities
 
     
 
     quote = ""
     if toggleAI:
-        prompt = f"You are to give a 250 word report about a non-profit organization based on the given statistics. Keep the tone professional. The position summary is as follows: {df}. Some flagged accounts are as follows: {sigAcc}. The current ratio is {ratio}. The report is in {symbol}. Assume that all of these statistics can be plainly viewed and focus your response on deeper level insights. It is vital that you use only the numbers given here, and preferred that you reference these numbers when making statements about the companies performance. Please give your answer as a paragraph(s) of text, using HTML tags to bold or italicize words and numbers for emphasis. The headers are provided for you so provide ONLY the paragraph(s). Please seperate paragraphs using the tags <p> and </p>"
+        system = """
+            You are a financial analyst writing the insights section of a health-check report for a non-profit organization. The reader is a board member or director who is not a financial expert.
+            Rules:
+            - Use ONLY the figures in the user's message. Never invent numbers, ratios, industry benchmarks, prior-year comparisons, or external facts. If the data can't support a claim, omit the claim.
+            - When you state a conclusion about performance, cite the specific figure it rests on.
+            - The reader can already see these figures in the report's tables — interpret them (what they mean, why they matter), don't restate them.
+            - This is a non-profit: call net income a "surplus" or "deficit," never "profit."
+            - Cover at least: liquidity (via the ratio), whether the books are balanced/solvent, and any account that is a large share of its category.
+            - Tone: professional and plain-spoken.
+            Output:
+            - Respond with ONLY the body paragraphs — no title, no headers, no preamble like "Here is...".
+            - Wrap each paragraph in <p> and </p>. Use <b> and <i> for emphasis on key terms and figures; no other tags.
+            - Keep the entire report under 250 words."""
+        prompt = f"""
+            Write the insights section for this organization. All amounts are in {symbol}.
+            <position_summary>
+            {df.to_string(index=False)}
+            </position_summary>
+            <flagged_accounts>
+            {sigAcc.to_string(index=False)}
+            </flagged_accounts>
+            <assets_to_liabilities_ratio>
+            {ratio}
+            </assets_to_liabilities_ratio>"""
         print("Generating Quote...\n")
-        quote = str(ask(prompt, max_tokens=1000))
-        print(quote)
+        quote = str(ask(prompt, system=system, max_tokens=1000))
 
     else:
         quote = """
@@ -290,7 +189,7 @@ def main(date:str, currencyType:str, fy:str,
                 [
                     f"Current Ratio: {ratio:.2f}",
                     [[
-                        f"<i>Current Ratio = Current Assets ÷ Total Liabilities = {currencyTotalAssets} + {curLia}</i>",
+                        f"<i>Current Ratio = Current Assets ÷ Current Liabilities = {currency(symbol, current_assets)} ÷ {currency(symbol, current_liabilities)}</i>",
                         sigAcc,
                     ]]
                 ],
@@ -303,6 +202,7 @@ def main(date:str, currencyType:str, fy:str,
     ]
 
     buildPDF(story, path=f"{directory}HealthCheck.pdf")
+    print("Health Check Completed")
 
 if __name__ == "__main__":
     main(["11", "6", "2026"], "GBP (\u00A3)", ["1", "4", "2026"], "", "Consolidated")
