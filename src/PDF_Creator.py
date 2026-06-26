@@ -11,8 +11,7 @@ PAGE_WIDTH, PAGE_HEIGHT = A4
 
 # Height of the banner that sits behind the title, in points.
 BANNER_HEIGHT = 100
-
-symbol = "\u00A3"
+margins = (32, 50)
 
 
 
@@ -20,7 +19,7 @@ def draw_first_page(canvas, doc):
     """Draw a teal banner across the top of page 1.
 
     Hooked in via onFirstPage below. ReportLab runs this at the *start* of the
-    page, before the story's flowables are laid down — so the rectangle lands
+    page, before the story's flowables are laid down, so the rectangle lands
     behind the title text rather than on top of it.
     """
     canvas.saveState()
@@ -31,12 +30,6 @@ def draw_first_page(canvas, doc):
     canvas.rect(pad, PAGE_HEIGHT - BANNER_HEIGHT - pad, PAGE_WIDTH - 2 * pad, BANNER_HEIGHT,
                 stroke=0, fill=1)
     canvas.restoreState()
-
-def currency(amount):
-    print(amount)
-    return f"{symbol}{amount:,.2f}"
-def percentage(prob):
-    return f"{prob*100:.2f}%"
 
 styles = getSampleStyleSheet()
 
@@ -71,7 +64,7 @@ tableOrigin = tableStyle[:]
 
 
 
-def buildTable(df: DataFrame):
+def buildTable(dataframe: DataFrame):
     """
     Creates a table with formatting from a Pandas Dataframe object. Rows that start with the keyword "Total" will be emphasized.
 
@@ -83,13 +76,10 @@ def buildTable(df: DataFrame):
     tableData = []
     subtotalRows = []
 
-    tableData.append(df.columns.values.tolist())
-    print(type(tableData))
-    print(type(tableData[0]))
-    print(type(tableData[0][0]))
+    tableData.append(dataframe.columns.values.tolist())
     for i in range(len(tableData[0])):
         tableData[0][i] = tableData[0][i].title()
-    for _, row in df.iterrows():
+    for _, row in dataframe.iterrows():
         tableData.append(row.tolist())
         if str(row["category"]).startswith("Total"):
             subtotalRows.append(len(tableData) - 1)
@@ -101,8 +91,13 @@ def buildTable(df: DataFrame):
     # Stretch the table across the full text frame (page width minus the L/R
     # margins) so it occupies the page. 70/30 favors the category labels over
     # the amount column.
-    frameWidth = PAGE_WIDTH - doc.leftMargin - doc.rightMargin
-    table = Table(tableData, style=tableStyle, spaceAfter=12) # colWidths=[frameWidth * 0.7, frameWidth * 0.3]
+    frameWidth = PAGE_WIDTH - (8 * margins[0])
+    numCol = len(tableData[0])
+    if numCol <= 3:
+        table = Table(tableData, colWidths= frameWidth/numCol,style=tableStyle, spaceAfter=12)
+    else:
+        table = Table(tableData,style=tableStyle, spaceAfter=12)
+
     # spaceAfter is a Flowable attribute (in points), so the layout engine leaves
     # 6pt of room below every table — no manual Spacer needed.
     table.spaceAfter = 6
@@ -147,12 +142,11 @@ def buildStory(inputStory: list, story: list =None, layer=0):
     return story
 
 
-def buildPDF(story, path="HealthCheck.pdf"):
+def buildPDF(story, path):
 
-    # Handles the canvas creation
     doc = SimpleDocTemplate(path, pagesize=A4, topMargin=30)
-    doc.topMargin, doc.bottomMargin = 32, 32
-    doc.rightMargin, doc.leftMargin  = 50, 50
+    doc.topMargin, doc.bottomMargin = margins[0], margins[0]
+    doc.rightMargin, doc.leftMargin  = margins[1], margins[1]
 
     story = buildStory(story, [])
     doc.build(story, onFirstPage=draw_first_page)

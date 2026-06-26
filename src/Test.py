@@ -32,10 +32,5 @@ def recordTime(execute, kwargs):
     print("Code finished in", length, "seconds")
 
 
-# kwargs = {"date": ["11", "6", "2026"], "currencyType": "GBP (\u00A3)", "fy": ["1", "4", "2026"], "directory":"", "subsidiary":"Consolidated"}
-# recordTime(hc, kwargs)
-subsidiaries = []
-for subsidiary in query("""SELECT id FROM subsidiary s WHERE name = 'Subsidiary 1'"""):
-    subsidiaries += [subsidiary["id"]]
-
-print(subsidiaries)
+kwargs = {"date": ["11", "6", "2026"], "currencyType": "GBP (\u00A3)", "fy": ["1", "4", "2026"], "directory":"", "subsidiary":"Consolidated"}
+recordTime(hc, kwargs)

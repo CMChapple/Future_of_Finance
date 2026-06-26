@@ -1,6 +1,7 @@
 
 # Central color palette so the whole UI can be re-themed from one place.
 COLOR_OFFSET = 20
+
 COLORS = {
     "bgc":  "#%02x%02x%02x" % (24, 51, 51),     # Default background
     "bgd":  "#%02x%02x%02x" % (14, 31, 31),     # Darker bg, used as the border frame
@@ -12,3 +13,10 @@ COLORS = {
 }
 
 BASE_FONT = "Proxima Nova"   # Default font family used throughout the UI
+
+
+
+def currency(symbol, amount):
+    return f"{symbol}{amount:,.2f}"
+def percentage(prob):
+    return f"{prob*100:.2f}%"

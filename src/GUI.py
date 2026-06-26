@@ -16,7 +16,7 @@ launches the matching workflow (e.g. the NetSuite Health Check).
 
 import os
 import tkinter as tk
-from tkinter import ttk
+from tkinter import ttk, messagebox, filedialog
 from PIL import Image, ImageTk, ImageDraw
 from HealthCheck import main as healthcheck
 from NetSuiteClient import query
@@ -35,17 +35,29 @@ CARD_RADIUS = 24     # Edge radius for the inner border "card"
 
 
 
-def make_round_rect_image(width, height, radius, color, ss=4):
+def make_round_rect_image(width:int, height:int, radius:int, color:str, ss=4):
     """Return an anti-aliased rounded-rectangle as an ImageTk.PhotoImage.
 
     The Tk canvas can't anti-alias, so the shape is drawn at `ss`× size with
     Pillow and downscaled with LANCZOS, which smooths the curved edges.
 
-    @param: width The width of the drawn rectangle
-    @param: height The height of the drawn rectangle
-    @param: radius The radius or roundedness of the rectangle edge
-    @param: color The hexidecimal code for the fill color
-    @param: ss The supersampling factor, decides how smooth an image is while shrinking in exchange for higher render costs.
+    :param width: The width of the drawn rectangle
+    :type width: int
+
+    :param height: The height of the drawn rectangle
+    :type height: int
+
+    :param radius: The radius or roundedness of the rectangle edge
+    :type radius: int
+
+    :param color: The hexidecimal code for the fill color
+    :type color: str
+
+    :param ss: The supersampling factor, decides how smooth an image is while shrinking in exchange for higher render costs.
+    :type ss: int
+
+    :returns: A canvas object that is a rectangle with rounded edges
+    :rtype: PhotoImage
     """
 
     img = Image.new("RGBA", (width * ss, height * ss), (0, 0, 0, 0))
@@ -112,6 +124,11 @@ def make_button(parent, width, height, radius, text, command, font_size=12):
     canvas.tag_bind("all", "<Leave>",
                     lambda e: canvas.itemconfig(bg_item, image=img_normal))
     return canvas
+
+
+def popup(message, title="Notice"):
+    """Show a simple modal message dialog. Callable from any window/pane."""
+    messagebox.showinfo(title, message)
 
 
 def make_placeholder_entry(parent, placeholder, width, textvariable=None):
@@ -248,13 +265,42 @@ def health_check_window():
     subsidiary_dropdown.set("Select")
     subsidiary_dropdown.grid(row=2, column=1, sticky="w", pady=GAP // 2)
 
-    # --- Row 3: Directory ---
+    # --- Row 3: Directory (chosen via the native folder picker) ---
+    # dir_var holds the FULL path (passed to HealthCheck); dir_display_var holds
+    # the ellipsized version that's actually shown, so long paths don't stretch
+    # the layout.
     dir_var = tk.StringVar()
+    dir_display_var = tk.StringVar(value="No folder selected")
     grid_label("Directory:", 3)
-    dir_entry = tk.Entry(form, textvariable=dir_var, width=28,
-                         bg=COLORS["bgc"], fg=COLORS["fgc"],
-                         insertbackground=COLORS["fgc"])  # caret color
-    dir_entry.grid(row=3, column=1, sticky="we", pady=GAP // 2)
+    dir_field = tk.Frame(form, bg=COLORS["bgc"])
+    dir_field.grid(row=3, column=1, sticky="w", pady=GAP // 2)
+
+    def ellipsize_path(path, max_chars=40):
+        """Trim a long path to its tail, prefixed with an ellipsis (keeps the
+        end, where the chosen folder is most recognisable)."""
+        if len(path) <= max_chars:
+            return path
+        return "…" + path[-(max_chars - 1):]
+
+    def update_dir_display(*_):
+        path = dir_var.get()
+        dir_display_var.set(ellipsize_path(path) if path else "No folder selected")
+
+    dir_var.trace_add("write", update_dir_display)  # keep the label in sync
+
+    def choose_directory():
+        # askdirectory returns "" if the user cancels — keep the prior value then.
+        path = filedialog.askdirectory()
+        if path:
+            dir_var.set(path)
+
+    browse_button = make_button(dir_field, 90, 28, CORNER_RADIUS // 2,
+                                "Browse", choose_directory, font_size=9)
+    browse_button.pack(side="left", padx=(0, GAP))
+
+    dir_display = tk.Label(dir_field, textvariable=dir_display_var, bg=COLORS["bgc"],
+                           fg=COLORS["fgc"], font=(BASE_FONT, 10), anchor="w")
+    dir_display.pack(side="left")
 
     # --- Row 4: Currency + multi-currency toggle ---
     currencies = ["GBP (\u00A3)", "USD ($)", "EUR (\u20AC)", "CAD ($)", "AUD ($)", "JPY (\u00A5)"]
@@ -278,17 +324,76 @@ def health_check_window():
     multi_currency_check.pack(side="left")
 
     ############################ ENTER BUTTON ############################
-    # Wrap the call in a lambda so runThis fires ON CLICK, not when the button
-    # is built. The .get() calls then read the user's actual selections.
+    # Days per month; February is 29 (we assume every year is a leap year).
+    DAYS_IN_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+
+    def validate_date(day, month, year, label):
+        """Return an error string if the d/m/y is non-numeric or not a real
+        date, else None. Future dates are allowed (SuiteQL returns 0s)."""
+        if not (day.isdigit() and month.isdigit() and year.isdigit()):
+            return f"The {label} date must contain numbers only."
+        d, m = int(day), int(month)
+        if not 1 <= m <= 12:
+            return f"The {label} month must be between 1 and 12."
+        if not 1 <= d <= DAYS_IN_MONTH[m - 1]:
+            return f"The {label} date {d}/{m} is not a real date."
+        return None
+
+    def validate_inputs():
+        """Return an error message for the first problem found, else None."""
+        asof = (day_dropdown.get(), month_dropdown.get(), year_dropdown.get())
+        fy = (fy_day_dropdown.get(), fy_month_dropdown.get(), fy_year_dropdown.get())
+
+        # 1. Nothing left blank or still showing a placeholder.
+        placeholders = {"DD", "MM", "YYYY"}
+        if any(not v.strip() or v in placeholders for v in asof + fy):
+            return "Please fill in all date fields."
+        if currency_dropdown.get() == "Select":
+            return "Please select a currency."
+        if subsidiary_dropdown.get() == "Select":
+            return "Please select a subsidiary."
+        if not dir_var.get():
+            return "Please choose an output directory."
+
+        # 2. Both dates must be real calendar dates.
+        message = validate_date(*asof, "as of")
+        if message:
+            return message
+        message = validate_date(*fy, "fiscal year start")
+        if message:
+            return message
+
+        # 3. Fiscal year start must be on or before the as-of date.
+        # Compare as (year, month, day) tuples for chronological ordering.
+        asof_key = (int(asof[2]), int(asof[1]), int(asof[0]))
+        fy_key = (int(fy[2]), int(fy[1]), int(fy[0]))
+        if fy_key > asof_key:
+            return "The fiscal year start must be on or before the as-of date."
+
+        return None
+
+    def run_health_check():
+        """Validate inputs, run the Health Check, confirm, then return to main."""
+        error = validate_inputs()
+        if error:
+            popup(error, title="Invalid Input")
+            return
+
+        healthcheck(
+            [day_dropdown.get(), month_dropdown.get(), year_dropdown.get()],
+            currency_dropdown.get(),
+            [fy_day_dropdown.get(), fy_month_dropdown.get(), fy_year_dropdown.get()],
+            dir_var.get(),
+            subsidiary_dropdown.get()
+        )
+        # Popup is shown while the window still exists (it acts as the parent),
+        # then we tear down this window and reopen the main screen.
+        popup("The Health Check report has finished.", title="Health Check Complete")
+        window.destroy()
+        main()
+
     healthCheckButton = make_button(window, 160, 48, CORNER_RADIUS,
-                                    "Enter",
-                                    lambda: healthcheck(
-                                        [day_dropdown.get(), month_dropdown.get(), year_dropdown.get()],
-                                        currency_dropdown.get(),
-                                        [fy_day_dropdown.get(), fy_month_dropdown.get(), fy_year_dropdown.get()],
-                                        dir_entry.get(),
-                                        subsidiary_dropdown.get()
-                                    ))
+                                    "Enter", run_health_check)
     healthCheckButton.pack(pady=20)
 
     window.mainloop()

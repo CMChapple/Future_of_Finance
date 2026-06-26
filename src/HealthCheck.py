@@ -1,69 +1,90 @@
+"""
+@author: Christopher Chapple
+@credits: Christopher Chapple, Serhii Tymoshenko
+@version 0.26.6.25
+@maintainer: Christopher Chapple
+@email: christopher@cloudoingood.com
+@status Development
+
+The Future of Finance — Health Check.
+
+A simple financial health check report. Makes several calls to Oracle's SuiteQL API to gather only the relevant data, then stores the data in a python readable format. After sending this information to Anthropic API to get a human readable insights section, all the colected data is sent onwards to download the formatted report.
+"""
+
 import pandas as pd
 from ClaudeClient import ask
 from NetSuiteClient import query
-from PDF_Creator import buildPDF, currency, percentage
-from Styles import COLORS
+from PDF_Creator import buildPDF
+from Styles import COLORS, currency, percentage
 
 # Toggles wether to call Anthropic API which is timeconsuming or to run with previously generated output *for testing pruposes*
-toggleAI = True
+toggleAI = False
 
 
-def main(date, currencyType, fy, directory, subsidiary):
-    ############ VARIABLES For INPUTS ############
-    # These variables are printed onto the pdf and will be passed down from the previous code. Currently contains place holders
-    subsidiary_search = ""
-    if subsidiary != "Consolidated":
-        subsidiary_id = query(
-            f"SELECT id FROM subsidiary WHERE name = '{subsidiary}'")[0]["id"]
-        subsidiary_search = f"AND tl.subsidiary = {subsidiary_id}"
-    print(subsidiary_search)
+def main(date:str, currencyType:str, fy:str, 
+         directory:str, subsidiary:str):
+    """
+    Makes SQL Calls to gather information and prepares 
+    it for pdf display, then calls Anthropic to make insights.
+
+    :param date: The "as of" date for the desired transaction 
+    stored in "DD/MM/YYYY" format
+    :type date: str
+    
+    :param currencyType: Holds the type of currency (right now 
+    just for display purposes) as, for example, "USD ($)"
+    :type currencyType: str
+
+    :param fy: The start date of the last fiscal year, for some
+    companies this may be 01/01/XXXX but for some it may be 01/04/XXXX or perhaps some other date.
+    :type fy: str
+
+    :param directory: The path to the desired download location for
+    the completed pdf. Passed through this method so that it can be passed on to the pdf creator further on but does not serve a particular purpose in this section of the code.
+    :type directory: str
+
+    :param subsidiary: The targeted subsidiary of the report
+    """
+
+
+    ######################## VARIABLES DECLERATIONS ########################
     symbol = currencyType.split("(")[1].strip(")")  # "USD ($)" -> "$"
     basis = "Accural"
     date = f"{date[0]}/{date[1]}/{date[2]}"
     fyDate = f"{fy[0]}/{fy[1]}/{fy[2]}"
 
-    currentAssets = "a.accttype IN ('Bank','AcctRec','OthCurrAsset','UnbilledRec')"
-    fixedAssets = "a.accttype = 'FixedAsset'"
-    otherAssets = "a.accttype IN ('OthAsset','DeferExpense')"
-    currentLiabilities = "a.accttype IN ('AcctPay','CredCard','OthCurrLiab','DeferRevenue')"
-    longtermLiabilities = "a.accttype = 'LongTermLiab'"
+    ####################### SQL STATEMENT SHORTHANDS #######################
+    # Simplifies SQL by storing redundant statments in variables
+    subsidiary_search = ""
+    if subsidiary != "Consolidated":
+        subsidiary_id = query(
+            f"SELECT id FROM subsidiary WHERE name = '{subsidiary}'")[0]["id"]
+        subsidiary_search = f"AND tl.subsidiary = {subsidiary_id}"
+
+    # The 
+    current_assets = "a.accttype IN ('Bank','AcctRec','OthCurrAsset','UnbilledRec')"
+    fixed_assets = "a.accttype = 'FixedAsset'"
+    other_assets = "a.accttype IN ('OthAsset','DeferExpense')"
+    current_liabilities = "a.accttype IN ('AcctPay','CredCard','OthCurrLiab','DeferRevenue')"
+    long_term = "a.accttype = 'LongTermLiab'"
     net_Income = "a.accttype IN ('Income','OthIncome','Expense','OthExpense','COGS')"
-    retEarnings = "a.accttype IN ('Income','OthIncome','Expense','OthExpense','COGS')"
+    retained_earnings = "a.accttype IN ('Income','OthIncome','Expense','OthExpense','COGS')"
 
-
-    categories = {"Current Assets": currentAssets,
-                "Fixed Assets": fixedAssets,
-                "Other Assets": otherAssets,
-                "Current Liabilities": currentLiabilities,
-                "Long-Term Liabilities": longtermLiabilities,
-                "Retained Earnings": retEarnings,
-                "Net Income": net_Income}
-
-
-    asOf = f"t.trandate <= TO_DATE('{date}','DD/MM/YYYY')"
-    categoryFilters = {
-        "Current Assets": f"tal.posting = 'T' AND {currentAssets} AND {asOf}",
-        "Fixed Assets": f"tal.posting = 'T' AND {fixedAssets} AND {asOf}",
-        "Other Assets": f"tal.posting = 'T' AND {otherAssets} AND {asOf}",
-        "Current Liabilities": f"tal.posting = 'T' AND {currentLiabilities} AND {asOf}",
-        "Long-Term Liabilities": f"tal.posting = 'T' AND {longtermLiabilities} AND {asOf}",
-        "Net Income": f"tal.posting = 'T' AND {net_Income} AND t.trandate >= TO_DATE('{fyDate}','DD/MM/YYYY') AND {asOf}",
-        "Retained Earnings": f"""tal.posting = 'T' AND ((a.accttype IN ('Income','OthIncome','Expense','OthExpense','COGS') AND t.trandate < TO_DATE('{fyDate}','DD/MM/YYYY')) OR (a.accttype = 'Equity' AND {asOf}))""",
-    }
-
+    # A shorthand for the Grouping statement that puts transactions into the categories we are looking for
     classify = f"""(
         SELECT CASE 
-            WHEN {currentAssets}
+            WHEN {current_assets}
                 THEN 'Current Assets' 
-            WHEN {fixedAssets}
+            WHEN {fixed_assets}
                 THEN 'Fixed Assets' 
-            WHEN {otherAssets}
+            WHEN {other_assets}
                 THEN 'Other Assets' 
-            WHEN {currentLiabilities}
+            WHEN {current_liabilities}
                 THEN 'Current Liabilities' 
-            WHEN {longtermLiabilities}
+            WHEN {long_term}
                 THEN 'Long-Term Liabilities' 
         END AS"""
+    # The joined table that all of the queries use
     joinedTable = """
         transactionaccountingline tal 
         INNER JOIN account a 
@@ -75,8 +96,9 @@ def main(date, currencyType, fy, directory, subsidiary):
             AND tal.transactionline = tl.id
     """
     
-    
+    ################### ASSETS, LIABILITIES, AND EQUITY ###################
 
+    ######## ASSETS AND LIABILITIES ########
     print("Beginning Summary Query...\n")
     summary = query(f"""
         WITH classified AS {classify} category, 
@@ -93,6 +115,7 @@ def main(date, currencyType, fy, directory, subsidiary):
         FROM classified 
         GROUP BY category""")
 
+    ############# NET INCOME #############
     print("Beginning Net Income Query...\n")
     netIncome = query(f"""
         SELECT -1 * SUM(tal.amount) AS net_income 
@@ -104,6 +127,7 @@ def main(date, currencyType, fy, directory, subsidiary):
             {subsidiary_search}"""
         )[0]["net_income"]
 
+    ########## RETAINED EARNINGS ##########
     print("Beginning Retained Earnings Query...\n")
     retainedEarnings = query(f"""
         SELECT -1 * SUM(tal.amount) AS retained_earnings
@@ -137,76 +161,116 @@ def main(date, currencyType, fy, directory, subsidiary):
 
 
     sigAcc = []
+    """A list of accounts that hold a significant proportion of their respective category"""
 
-    print("\nBeginning Catagorical Queries")
-    for cat in categories:
-        print(cat)
-        accounts =  query(f"""
-                        SELECT
-                            a.accountsearchdisplayname AS account,
-                            ABS(SUM(tal.amount)) AS amount
-                        FROM {joinedTable}
-                        WHERE 
-                            {categoryFilters[cat]}
-                            {subsidiary_search}
-                        GROUP BY a.accountsearchdisplayname
-                        ORDER BY -abs(sum(tal.amount))""",
-                        limit=3, getAll=False)
-        i = 0
-        while i < len(accounts):
-            try:
-                accounts[i]["percentage"] = float(accounts[i]["amount"]) / float(df[df["category"] == cat]["amount"].item())
-            except(ZeroDivisionError):
-                accounts[i]["percentage"] = 0
-            if accounts[i]["percentage"] < 0.2:
-                accounts.pop(i)
-                continue
-            accounts[i]["percentage"] = f"{accounts[i]["percentage"]*100:.2f}%"
-            accounts[i]["category"] = cat
-            accounts[i]["amount"] = currency(float(accounts[i]["amount"]))
-            # print(df[df["category"] == cat]["amount"].item())
-            i += 1
-        sigAcc += accounts
-            
+    asOf = f"t.trandate <= TO_DATE('{date}','DD/MM/YYYY')"
+
+    head = 3
+
+    prompt = f"""
+    WITH classified AS (
+        SELECT
+            CASE
+                WHEN {current_assets}      
+                    THEN 'Current Assets'
+                WHEN {fixed_assets}        
+                    THEN 'Fixed Assets'
+                WHEN {other_assets}        
+                    THEN 'Other Assets'
+                WHEN {current_liabilities} 
+                    THEN 'Current Liabilities'
+                WHEN {long_term} 
+                    THEN 'Long-Term Liabilities'
+                WHEN {net_Income} 
+                    AND t.trandate >= TO_DATE('{fyDate}','DD/MM/YYYY') 
+                    THEN 'Net Income'
+                WHEN {net_Income} 
+                    AND t.trandate <  TO_DATE('{fyDate}','DD/MM/YYYY') 
+                    THEN 'Retained Earnings'
+                WHEN a.accttype = 'Equity'
+                    THEN 'Retained Earnings'
+            END AS category,
+            a.accountsearchdisplayname AS account,
+            tal.amount AS amount
+        FROM {joinedTable}
+        WHERE tal.posting = 'T' AND {asOf} {subsidiary_search}
+    ),
+    aggregated AS (
+        SELECT category, account, 
+            ABS(SUM(amount)) AS amount
+        FROM classified
+        WHERE category IS NOT NULL
+        GROUP BY category, account
+    ),
+    ranked AS (
+        SELECT category, account, amount,
+            ROW_NUMBER() OVER (PARTITION BY category ORDER BY amount DESC) AS rn
+        FROM aggregated
+    )
+    SELECT account, category, amount
+    FROM ranked
+    WHERE rn <= {head}
+    ORDER BY category, amount DESC
+    """
+    
+    print("\nBeginning Catagorical Queries...")
+
+    accounts =  query(prompt)
+    i = 0
+    while i < len(accounts):
+        cat = accounts[i]["category"]
+        try:
+            accounts[i]["percentage"] = float(accounts[i]["amount"]) / float(df[df["category"] == cat]["amount"].item())
+        except(ZeroDivisionError):
+            accounts[i]["percentage"] = 0
+        if accounts[i]["percentage"] < 0.2:
+            accounts.pop(i)
+            continue
+        accounts[i]["percentage"] = percentage(accounts[i]["percentage"])
+        accounts[i]["category"] = cat
+        accounts[i]["amount"] = currency(symbol, float(accounts[i]["amount"]))
+        i += 1
+    sigAcc += accounts
+    
 
     sigAcc = pd.DataFrame(data=sigAcc)
+    sigAcc = sigAcc.iloc[:,[0,2,3,1]]
     print(sigAcc)
 
 
 
     total_assets      = posSum.loc["Total Assets", "amount"]
-    currencyTotalAssets = currency(total_assets)
+    currencyTotalAssets = currency(symbol, total_assets)
 
     total_liabilities = abs(posSum.loc["Total Liabilities", "amount"])
-    curLia = currency(total_liabilities)
+    curLia = currency(symbol, total_liabilities)
 
     total_equity      = posSum.loc["Total Equity", "amount"]
-    curEqu = currency(total_equity)
-
-    df["amount"] = df["amount"].map(currency)
+    curEqu = currency(symbol, total_equity)
 
     balanceText = ""
-    balanced = currencyTotalAssets == currency(total_liabilities + total_equity)
+    balanced = currencyTotalAssets == currency(symbol, total_liabilities + total_equity)
     if balanced:
-        balanceScript = f"""Your <b>Assets</b> ({currencyTotalAssets}) are equal to your <b>Liabilities</b> ({curLia}) plus your <b>Equity</b> ({curEqu}) which is {currency(total_liabilities + total_equity)}.""" 
+        balanceScript = f"""Your <b>Assets</b> ({currencyTotalAssets}) are equal to your <b>Liabilities</b> ({curLia}) plus your <b>Equity</b> ({curEqu}) which is {currency(symbol, total_liabilities + total_equity)}.""" 
         balanceText = "<b>Your books are balanced.</b>"
         verdict_color = "#009130"
     else:
-        balanceScript = f"""Your <b>Assets</b> ({currencyTotalAssets}) are <b>not equal</b> to your <b>Liabilities</b> ({curLia}) plus your <b>Equity</b> ({curEqu}) which is {currency(total_liabilities + total_equity)}."""
+        balanceScript = f"""Your <b>Assets</b> ({currencyTotalAssets}) are <b>not equal</b> to your <b>Liabilities</b> ({curLia}) plus your <b>Equity</b> ({curEqu}) which is {currency(symbol, total_liabilities + total_equity)}."""
         balanceText = "<b>Your books are not balanced.</b>"
         verdict_color = "#D10000"
 
 
     ratio = total_assets / total_liabilities
 
-    prompt = f"""You are to give a 250 word report about a non-profit organization based on the given statistics. Keep the tone professional. The position summary is as follows: {df}. Some flagged accounts are as follows: {sigAcc}. The current ratio is {ratio}. The report is in {symbol}. Assume that all of these statistics can be plainly viewed and focus your response on deeper level insights. It is vital that you use only the numbers given here, and preferred that you reference these numbers when making statements about the companies performance. Please give your answer as a paragraph(s) of text, using HTML tags to bold or italicize words and numbers for emphasis. The headers are provided for you so provide ONLY the paragraph(s). Please seperate paragraphs using the tags <p> and </p>
-    """
+    
 
     quote = ""
     if toggleAI:
+        prompt = f"You are to give a 250 word report about a non-profit organization based on the given statistics. Keep the tone professional. The position summary is as follows: {df}. Some flagged accounts are as follows: {sigAcc}. The current ratio is {ratio}. The report is in {symbol}. Assume that all of these statistics can be plainly viewed and focus your response on deeper level insights. It is vital that you use only the numbers given here, and preferred that you reference these numbers when making statements about the companies performance. Please give your answer as a paragraph(s) of text, using HTML tags to bold or italicize words and numbers for emphasis. The headers are provided for you so provide ONLY the paragraph(s). Please seperate paragraphs using the tags <p> and </p>"
         print("Generating Quote...\n")
         quote = str(ask(prompt, max_tokens=1000))
         print(quote)
+
     else:
         quote = """
             <p>The organization demonstrates a robust financial position, with <b>total assets of £7,295,469.43</b> underpinned predominantly by <b>current assets of £7,232,279.43</b>, reflecting an asset base that is highly liquid in nature. This is further corroborated by an exceptionally strong current ratio of <b>238.79</b>, indicating that the organization holds nearly 239 times more current assets than current liabilities of <b>£30,551.20</b>. While this extraordinary liquidity ratio signals an impressive capacity to meet short-term obligations, it may also suggest that funds are not being deployed as efficiently as possible, and the organization may wish to consider more strategic allocation of its reserves.</p>

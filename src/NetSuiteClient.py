@@ -3,7 +3,6 @@ import requests
 from API_KeyStore import get_api_key as key
 
 # Stored in plain text TODO fix later
-
 options = key("NetSuite")
 
 def build_netsuite_auth(options=options):
@@ -16,7 +15,11 @@ def build_netsuite_auth(options=options):
         signature_method="HMAC-SHA256",
     )
 
-netsuite_authorization = build_netsuite_auth(options)
+print("Building Session...")
+session = requests.Session()
+netsuite_authorization = build_netsuite_auth()
+
+
 url = f"https://{options["accountNumber"]}.suitetalk.api.netsuite.com/services/rest/query/v1/suiteql"
 
 def query(prompt: str, *, 
@@ -44,10 +47,16 @@ def query(prompt: str, *,
     kwargs = {"prompt":prompt ,"auth":auth, "target":target, "hasLinks":hasLinks, "limit":limit, "page": page+1, "getAll":getAll}
 
     headers = {"Content-Type": "application/json", "Prefer": "transient"}
-    
-    output = requests.request(
-        "POST", f"{url}?limit={limit}&offset={page*limit}", auth=auth, headers=headers, json={"q": prompt}, timeout=30
-    ).json()
+
+    if session:
+        output = session.post(
+            f"{url}?limit={limit}&offset={page*limit}", auth=auth, headers=headers, json={"q": prompt}, timeout=30
+        ).json()
+    else:
+        print("##### SESSION FAILED #####")
+        output = requests.request(
+            "POST", f"{url}?limit={limit}&offset={page*limit}", auth=auth, headers=headers, json={"q": prompt}, timeout=30
+        ).json()
 
     result = []
     try:
