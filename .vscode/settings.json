@@ -1,4 +1,14 @@
 {
     "python-envs.defaultEnvManager": "ms-python.python:system",
-    "python-envs.pythonProjects": []
+    "editor.rulers": [
+        120
+    ],
+    "python.analysis.extraPaths": [
+        "./src/API Clients"
+    ],
+    "cSpell.words": [
+        "Sagrillo",
+        "Serhii",
+        "Tymoshenko"
+    ],
 }

@@ -1,29 +1,36 @@
-from NetSuiteClient import query
+from API_Clients.NetSuiteClient import query
+from Alias import alias
 
 category_search = {
-    "Current Assets" : "a.accttype IN ('Bank','AcctRec','OthCurrAsset','UnbilledRec')",
-    "Fixed Assets" : "a.accttype = 'FixedAsset'",
-    "Other Assets" : "a.accttype IN ('OthAsset','DeferExpense')",
-    "Current Liabilities" : "a.accttype IN ('AcctPay','CredCard','OthCurrLiab','DeferRevenue')",
-    "Long-Term Liabilities" : "a.accttype = 'LongTermLiab'",
-    "Net Income" : "a.accttype IN ('Income','OthIncome','Expense','OthExpense','COGS')",
-    "Retained Earnings" : "a.accttype IN ('Income','OthIncome','Expense','OthExpense','COGS')"
+    "Current Assets" : f"a.{alias['account_type']} IN ({alias['bank']},{alias['accounts_recievable']},{alias['other_current_assets']},{alias['unbilled_recievable']})",
+    "Fixed Assets" : f"a.{alias['account_type']} = {alias['fixed_assets']}",
+    "Other Assets" : f"a.{alias['account_type']} IN ({alias['other_assets']},{alias['deferred_expense']})",
+    "Current Liabilities" : f"a.{alias['account_type']} IN ({alias['accounts_payable']},{alias['credit_card']},{alias['other_current_liabilities']},{alias['deferred_revenue']})",
+    "Long-Term Liabilities" : f"a.{alias['account_type']} = {alias['long_term_liabilities']}",
+    "Net Income" : f"a.{alias['account_type']} IN ({alias['income']},{alias['other_income']},{alias['expense']},{alias['other_expense']},{alias['cost_of_goods_sold']})",
+    "Retained Earnings" : f"a.{alias['account_type']} IN ({alias['income']},{alias['other_income']},{alias['expense']},{alias['other_expense']},{alias['cost_of_goods_sold']})"
 }
 
-joined_table = """
-        transactionaccountingline tal 
-        INNER JOIN account a 
-            ON tal.account = a.id 
-        INNER JOIN transaction t 
-            ON tal.transaction = t.id 
-        INNER JOIN transactionline tl
-            ON tal.transaction = tl.transaction
-            AND tal.transactionline = tl.id
+joined_table = f"""
+        {alias['transaction_accounting_line']} tal
+        INNER JOIN {alias['account']} a
+            ON tal.{alias['accounting_line_account']} = a.{alias['account_id']}
+        INNER JOIN {alias['transaction']} t
+            ON tal.{alias['accounting_line_transaction']} = t.{alias['transaction_id']}
+        INNER JOIN {alias['transaction_line']} tl
+            ON tal.{alias['accounting_line_transaction']} = tl.{alias['transaction_line_transaction']}
+            AND tal.{alias['accounting_line_transactionline']} = tl.{alias['transaction_line_id']}
     """
 
+def querifyVar(start_date:str, end_date:str, subsidiary_id:str):
+    start_date = f"TO_DATE('{start_date}','DD/MM/YYYY')"
+    end_date = f"TO_DATE('{end_date}','DD/MM/YYYY')"
+    subsidiary_search = f"AND tl.{alias['transaction_line_subsidiary']} = {subsidiary_id}" if subsidiary_id else ""
+
+    return (start_date, end_date, subsidiary_search)
 
 
-def getSubsidiary(name:str):
+def getSubsidiary(names:list):
     """
     Returns the internal id for a subsidiary given its name.
 
@@ -31,15 +38,19 @@ def getSubsidiary(name:str):
     :type name: str
     :returns: The subsidiary's internal id (a number, returned as a string), or
         "" for "Consolidated" (which applies no subsidiary filter)
-    :rtype: str
+    :rtype: dict
     """
-    if name == "Consolidated":
-        return ""
-    else:
-        prompt = f"SELECT id FROM subsidiary WHERE name = '{name}'"
-        return query(prompt)[0]["id"]
+    subsidiary_IDs = {}
+    for name in names:
+        if name == "Consolidated":
+            subsidiary_IDs[name] = [""]
+        else:
+            prompt = f"SELECT {alias['subsidiary_id']} FROM {alias['subsidiary']} WHERE {alias['subsidiary_name']} = '{name}'"
+            subsidiary_IDs[name] = [query(prompt)[0]["id"]]
+    return subsidiary_IDs
 
-def getCategories(categories: list, date: str, subsidiary_id: str = ""):
+def getCategories(categories: list, date: str, 
+                  subsidiary_id: str = "", startDate = None):
     """
     Computes the as-of-date total for each requested balance-sheet category in
     a single query.
@@ -55,28 +66,37 @@ def getCategories(categories: list, date: str, subsidiary_id: str = ""):
     :returns: One row per category: {"category", "amount"}
     :rtype: list
     """
-    as_of = f"t.trandate <= TO_DATE('{date}','DD/MM/YYYY')"
+    as_of = f"t.{alias['transaction_date']} <= TO_DATE('{date}','DD/MM/YYYY')"
+    startDate = f"AND t.{alias['transaction_date']} >= TO_DATE('{startDate}','DD/MM/YYYY')" if startDate else ""
 
     # subsidiary_id is the bare internal id (or ""), so build the predicate here.
-    subsidiary_search = f"AND tl.subsidiary = {subsidiary_id}" if subsidiary_id else ""
-    
+    subsidiary_search = f"AND tl.{alias['transaction_line_subsidiary']} = {subsidiary_id}" if subsidiary_id[0] else ""
+
     branches = []
     for cat in categories:
         branches.append(f"WHEN {category_search[cat]} THEN '{cat}'")
 
-    classify = "CASE " + " ".join(branches) + " END"
+    classify = "CASE\n" + "\n                    ".join(branches) + " END"
+
+    balance_sheet_account_types = ",".join([
+        alias['bank'], alias['accounts_recievable'], alias['other_current_assets'], alias['unbilled_recievable'],
+        alias['fixed_assets'], alias['other_assets'], alias['deferred_expense'],
+        alias['accounts_payable'], alias['credit_card'], alias['other_current_liabilities'], alias['deferred_revenue'],
+        alias['long_term_liabilities']
+    ])
 
     prompt = f"""
         WITH classified AS
             (SELECT
                 {classify} AS category,
-                tal.amount AS amount
+                tal.{alias['accounting_line_amount']} AS amount
             FROM {joined_table}
             WHERE
-                tal.posting = 'T'
+                tal.{alias['accounting_line_posting']} = 'T'
                 AND {as_of}
-                AND a.accttype IN ('Bank','AcctRec','OthCurrAsset','UnbilledRec','FixedAsset','OthAsset','DeferExpense','AcctPay','CredCard','OthCurrLiab','DeferRevenue','LongTermLiab')
-                {subsidiary_search})
+                AND a.{alias['account_type']} IN ({balance_sheet_account_types})
+                {subsidiary_search}
+                {startDate})
         SELECT
             category,
             CASE
@@ -87,73 +107,76 @@ def getCategories(categories: list, date: str, subsidiary_id: str = ""):
         WHERE category IS NOT NULL
         GROUP BY category
         """
+    
+    print(prompt)
     return query(prompt)
 
 # I wanted to include getRet... and getNet... in the previous method but they were slowing down performance, even when called seperately due to the size of the COGS category so I left them split
 
 def getRetainedEarnings(date: str, subsidiary_id: str = "", fy: str = None):
-    
-    subsidiary_search = f"AND tl.subsidiary = {subsidiary_id}" if subsidiary_id else ""
+
+    subsidiary_search = f"AND tl.{alias['transaction_line_subsidiary']} = {subsidiary_id}" if subsidiary_id[0] else ""
 
     prompt = f"""
-    SELECT -1 * SUM(tal.amount) AS retained_earnings
+    SELECT -1 * SUM(tal.{alias['accounting_line_amount']}) AS retained_earnings
         FROM {joined_table}
-        WHERE tal.posting = 'T'
-            AND ((a.accttype IN ('Income','OthIncome','Expense','OthExpense','COGS')
-                AND t.trandate < TO_DATE('{fy}','DD/MM/YYYY'))
-            OR (a.accttype = 'Equity'
-                AND t.trandate <= TO_DATE('{date}','DD/MM/YYYY')))
+        WHERE tal.{alias['accounting_line_posting']} = 'T'
+            AND (({category_search["Net Income"]}
+                AND t.{alias['transaction_date']} < TO_DATE('{fy}','DD/MM/YYYY'))
+            OR (a.{alias['account_type']} = {alias['equity']}
+                AND t.{alias['transaction_date']} <= TO_DATE('{date}','DD/MM/YYYY')))
             {subsidiary_search}
         """
     return query(prompt)
 
 def getNetIncome(date: str, subsidiary_id: str = "", fy: str = None):
-     
-    subsidiary_search = f"AND tl.subsidiary = {subsidiary_id}" if subsidiary_id else ""
-    
+
+    subsidiary_search = f"AND tl.{alias['transaction_line_subsidiary']} = {subsidiary_id}" if subsidiary_id[0] else ""
+
     prompt = f"""
-        SELECT -1 * SUM(tal.amount) AS net_income 
+        SELECT -1 * SUM(tal.{alias['accounting_line_amount']}) AS net_income
         FROM {joined_table}
-        WHERE tal.posting = 'T' 
-            AND a.accttype IN ('Income','OthIncome','Expense','OthExpense','COGS') 
-            AND t.trandate >= TO_DATE('{fy}','DD/MM/YYYY')
-            AND t.trandate <= TO_DATE('{date}','DD/MM/YYYY')
+        WHERE tal.{alias['accounting_line_posting']} = 'T'
+            AND {category_search["Net Income"]}
+            AND t.{alias['transaction_date']} >= TO_DATE('{fy}','DD/MM/YYYY')
+            AND t.{alias['transaction_date']} <= TO_DATE('{date}','DD/MM/YYYY')
             {subsidiary_search}"""
-    
+
+    print(prompt)
     return query(prompt)
 
 def getSignificantAccounts(date:str, fy:str, subsidiary_id:str, head:int):
 
-    subsidiary_search = f"AND tl.subsidiary = {subsidiary_id}" if subsidiary_id else ""
+    subsidiary_search = f"AND tl.{alias['transaction_line_subsidiary']} = {subsidiary_id}" if subsidiary_id[0] else ""
 
     prompt = f"""
     WITH classified AS (
         SELECT
             CASE
-                WHEN {category_search["Current Assets"]}      
+                WHEN {category_search["Current Assets"]}
                     THEN 'Current Assets'
-                WHEN {category_search["Fixed Assets"]}        
+                WHEN {category_search["Fixed Assets"]}
                     THEN 'Fixed Assets'
-                WHEN {category_search["Other Assets"]}        
+                WHEN {category_search["Other Assets"]}
                     THEN 'Other Assets'
-                WHEN {category_search["Current Liabilities"]} 
+                WHEN {category_search["Current Liabilities"]}
                     THEN 'Current Liabilities'
-                WHEN {category_search["Long-Term Liabilities"]} 
+                WHEN {category_search["Long-Term Liabilities"]}
                     THEN 'Long-Term Liabilities'
-                WHEN {category_search["Net Income"]} 
-                    AND t.trandate >= TO_DATE('{fy}','DD/MM/YYYY') 
+                WHEN {category_search["Net Income"]}
+                    AND t.{alias['transaction_date']} >= TO_DATE('{fy}','DD/MM/YYYY')
                     THEN 'Net Income'
-                WHEN {category_search["Net Income"]} 
-                    AND t.trandate <  TO_DATE('{fy}','DD/MM/YYYY') 
+                WHEN {category_search["Net Income"]}
+                    AND t.{alias['transaction_date']} <  TO_DATE('{fy}','DD/MM/YYYY')
                     THEN 'Retained Earnings'
-                WHEN a.accttype = 'Equity'
+                WHEN a.{alias['account_type']} = {alias['equity']}
                     THEN 'Retained Earnings'
             END AS category,
-            a.accountsearchdisplayname AS account,
-            tal.amount AS amount
+            a.{alias['account_name']} AS account,
+            tal.{alias['accounting_line_amount']} AS amount
         FROM {joined_table}
-        WHERE tal.posting = 'T' 
-            AND t.trandate <= TO_DATE('{date}','DD/MM/YYYY')
+        WHERE tal.{alias['accounting_line_posting']} = 'T'
+            AND t.{alias['transaction_date']} <= TO_DATE('{date}','DD/MM/YYYY')
             {subsidiary_search}
     ),
     aggregated AS (
@@ -174,4 +197,26 @@ def getSignificantAccounts(date:str, fy:str, subsidiary_id:str, head:int):
     ORDER BY category, amount DESC
     """
 
+    return query(prompt)
+
+
+def cashflow1b(start:str, end:str, subsidiary:dict):
+    """
+    Returns the operational activities for the cash flow statement
+    """
+
+    start_date, end_date, subsidiary_search = querifyVar(start, end, subsidiary)
+
+    prompt = f"""
+        SELECT
+            a.{alias['account_name']},
+            -1 * SUM(tal.{alias['accounting_line_amount']}) amount
+        FROM {joined_table}
+        WHERE  tal.{alias['accounting_line_posting']} = 'T'
+            AND t.{alias['transaction_date']} >= {start_date}
+            AND t.{alias['transaction_date']} <= {end_date}
+            AND a.{alias['account_type']} = {alias['accounts_recievable']}
+            {subsidiary_search}
+        GROUP BY a.{alias['account_name']}
+        """
     return query(prompt)

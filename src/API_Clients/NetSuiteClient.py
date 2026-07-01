@@ -1,6 +1,6 @@
 from requests_oauthlib import OAuth1
 import requests
-from API_KeyStore import get_api_key as key
+from API_Clients.API_KeyStore import get_api_key as key
 
 # Stored in plain text TODO fix later
 options = key("NetSuite")

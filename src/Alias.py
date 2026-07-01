@@ -1,0 +1,11 @@
+import os
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+ALIAS_PATH = os.path.join(os.path.dirname(SCRIPT_DIR), "setup", "alias.txt")
+
+alias = {}
+
+with open(ALIAS_PATH, "r", encoding="utf-8") as f:
+    for line in f:
+        name, identity = line.rstrip("\n").split("=", 1)
+        alias[name] = identity

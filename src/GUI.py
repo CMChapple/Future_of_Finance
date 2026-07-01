@@ -18,8 +18,8 @@ import os
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 from PIL import Image, ImageTk, ImageDraw
-from HealthCheck import main as healthcheck
-from NetSuiteClient import query
+from Reports.HealthCheck import main as healthcheck
+from API_Clients.NetSuiteClient import query
 from Styles import COLORS, BASE_FONT
 
 # Directory holding this script, used to build reliable paths to assets.
@@ -383,7 +383,7 @@ def health_check_window():
             [day_dropdown.get(), month_dropdown.get(), year_dropdown.get()],
             currency_dropdown.get(),
             [fy_day_dropdown.get(), fy_month_dropdown.get(), fy_year_dropdown.get()],
-            dir_var.get(),
+            dir_var.get()+"/",
             subsidiary_dropdown.get()
         )
         # Popup is shown while the window still exists (it acts as the parent),

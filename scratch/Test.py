@@ -5,7 +5,7 @@ from ClaudeClient import ask
 from NetSuiteClient import query
 import time
 from ClaudeClient import ask
-from HealthCheck import main as hc
+from Reports.HealthCheck import main as hc
 import pandas as pd
 
 # from HealthCheck import df
@@ -35,7 +35,7 @@ def recordTime(execute, kwargs):
     length = end - start
     return length
 
-def hcTimeTrial(reps = 100):
+def hcTimeTrial(reps = 10):
     kwargs = {"date": ["11", "6", "2026"], "currencyType": "GBP (\u00A3)", "fy": ["1", "4", "2026"], "directory":"", "subsidiary":"Consolidated"}
     times = pd.Series()
     for i in range(reps):
@@ -43,6 +43,6 @@ def hcTimeTrial(reps = 100):
         a = recordTime(hc,kwargs)
         times._set_value(i, a)
     print(times.describe())
-    print(times)
+    print(times.to_string())
 
-# hcTimeTrial()
+hcTimeTrial()

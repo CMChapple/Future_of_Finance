@@ -16,7 +16,12 @@ BASE_FONT = "Proxima Nova"   # Default font family used throughout the UI
 
 
 
-def currency(symbol, amount):
-    return f"{symbol}{amount:,.2f}"
+def currency(amount):
+    amount = float(amount)
+    if amount >= 0:
+        return f"\u00A3{amount:,.2f}"
+    else:
+        return f"(\u00A3{-1*amount:,.2f})"
+    
 def percentage(prob):
     return f"{prob*100:.2f}%"

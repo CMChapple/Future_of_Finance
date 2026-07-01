@@ -124,9 +124,13 @@ def buildStory(inputStory: list, story: list =None, layer=0):
         if type(item) == str:
             if "<p>" in item:   # Check for multi paragraph string
                 for paragraph in item.split("</p>"):
-                    # Strip spacing, then remove the leftover marker
-                    entry = paragraph.strip().strip("<p>")
-                    story += [Paragraph(entry, styleMap[layer])]
+                    # Remove only the literal <p> opener. NOT str.strip("<p>") —
+                    # that strips any of the chars '<','p','>' from the ends and
+                    # would eat into a leading <b>/<i> tag (turning "<p><b>" into
+                    # "b>" and breaking ReportLab's tag matching).
+                    entry = paragraph.replace("<p>", "").strip()
+                    if entry:   # skip the empty piece after the final </p>
+                        story += [Paragraph(entry, styleMap[layer])]
             else:
                 story += [Paragraph(item, styleMap[layer])]
 

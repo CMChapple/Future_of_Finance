@@ -1,0 +1,80 @@
+===================================================================
+||               NETSUITE ACCOUNT PERMISSION SETUP               ||
+===================================================================
+Derived from the SQL in src/QueryHandler.py. Only permissions the current
+queries actually exercise are listed.
+
+The TABLES each query reads are certain (taken straight from the SQL). The
+permission each table maps to is standard NetSuite, EXCEPT items marked
+[VERIFY]: NetSuite gates SuiteQL access to the transaction tables per account
+configuration, so confirm those on your role before deleting other permissions.
+
+Tables the queries read:
+  account                    (Chart of Accounts)    -> Lists : Accounts
+  subsidiary                 (Subsidiaries)         -> Lists : Subsidiaries
+  transaction                (transaction header)   -> Transactions (view)  [VERIFY]
+  transactionline            (transaction lines)    -> Transactions (view)  [VERIFY]
+  transactionaccountingline  (GL posting lines)     -> Transactions (view)  [VERIFY]
+
+
+======= TRANSACTIONS =======
+# Every financial query reads transaction / transactionline /
+# transactionaccountingline — amount, posting flag, trandate, and the
+# subsidiary foreign key. NetSuite governs SuiteQL access to these tables
+# through transaction view permission, but the exact minimal permission
+# depends on your setup (blanket vs. per-transaction-type). Grant view on the
+# transaction types that carry postings, then confirm the queries still return
+# rows before trimming anything else.
+Transactions (view)           View     [VERIFY exact permission(s) on your role]
+
+
+===================================================    REPORTS    ===================================================
+
+No reports are required at this time.
+
+
+=====================================================    LIST    =====================================================
+
++--------PERMISSION----------+---LEVEL----+---NOTE--------------------------------------------------------------------
+| Accounts                   |   View     | Required for all SQL calls
+| Subsidiaries               |   View     | Required for subsidiary searches. Ignored for consolidated calls.
++----------------------------+------------+---------------------------------------------------------------------------
+
+====================================================    SETUP    ====================================================
+
++--------PERMISSION----------+---LEVEL---+---NOTE--------------------------------------------------------------------
+| REST Web Services          |   Full    | Required to call the SuiteQL REST endpoint at all
+| Login Using Access Tokens  |   Full    | Required for token (OAuth 1.0a TBA) authentication at runtime (NOTE: may 
+|                            |           | change for OAuth 2.0 authentication)
+| Manage Accounting Periods  |   View    | 
++----------------------------+-----------+---------------------------------------------------------------------------
+
+# --- setup-time only, NOT needed to run queries ---
+User Access Tokens            Full     # only needed to CREATE the token in the UI; the runtime role does not
+                                       # need it. Can be removed from the integration role.
+
+
+# --- verify ---
+# SuiteAnalytics Workbook: SuiteQL may require this depending on your account.
+# If queries start returning a permission error after trimming, add it and retest.
+
+
+Per-query permission map
+========================
+getSubsidiary          : Lists:Subsidiaries
+getCategories          : Transactions(view)[VERIFY] + Lists:Accounts   (+ Lists:Subsidiaries only if filtered)
+getNetIncome           : Transactions(view)[VERIFY] + Lists:Accounts   (+ Lists:Subsidiaries only if filtered)
+getRetainedEarnings    : Transactions(view)[VERIFY] + Lists:Accounts   (+ Lists:Subsidiaries only if filtered)
+getSignificantAccounts : Transactions(view)[VERIFY] + Lists:Accounts   (+ Lists:Subsidiaries only if filtered)
+cashflow1b             : Transactions(view)[VERIFY] + Lists:Accounts   (+ Lists:Subsidiaries only if filtered)
+
+Global prerequisites (all queries): REST Web Services (Full), Login Using Access Tokens (Full).
+
+
+IMPORTANT — regenerate the token after editing the role
+========================================================
+NetSuite binds the role's permission set into the access token when the token
+is created. Editing the role does NOT update an existing token — it keeps the
+OLD permissions until you delete and reissue it. After any permission change,
+regenerate the access token and update the keys, or you'll be testing against
+stale permissions.
