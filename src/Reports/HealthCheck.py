@@ -1,7 +1,7 @@
 """
 @author: Christopher Chapple
 @credits: Christopher Chapple, Serhii Tymoshenko
-@version 0.26.7.1
+@version 0.26.7.2
 @maintainer: Christopher Chapple
 @email: christopher@cloudoingood.com
 @status Development
@@ -15,19 +15,25 @@ if __name__ == "__main__":
     import sys, os
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+# External imports
 import pandas as pd
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, date
+from currency_converter import CurrencyConverter
+# Local imports
 from API_Clients.ClaudeClient import ask
 from Reports.PDF_Creator import buildPDF
 from Styles import COLORS, currency, percentage
 import QueryHandler as q
-from concurrent.futures import ThreadPoolExecutor
+from Alias import alias
 
 # Toggles whether to call the Anthropic API (time-consuming) or run with previously generated output for testing purposes
 toggleAI = False
 
 
-def main(date:str, currencyType:str, fy:str, 
-         directory:str, subsidiary:str):
+def main(asOf:str, currencyType:str, fy:str, 
+         directory:str, subsidiary:str, nativeCurrency=None,
+         convert=False):
     """
     Makes SQL Calls to gather information and prepares 
     it for pdf display, then calls Anthropic to make insights.
@@ -54,10 +60,12 @@ def main(date:str, currencyType:str, fy:str,
     :param subsidiary: The targeted subsidiary of the report
     """
 
-
+    c = CurrencyConverter()
     symbol = currencyType.split("(")[1].strip(")")  # "USD ($)" -> "$"
-    date = f"{date[0]}/{date[1]}/{date[2]}"
+    date = f"{asOf[0]}/{asOf[1]}/{asOf[2]}"
     fyDate = f"{fy[0]}/{fy[1]}/{fy[2]}"
+    if not nativeCurrency:
+        nativeCurrency = currencyType
 
     subsidiary_id = q.getSubsidiary([subsidiary])[subsidiary]
 
@@ -101,11 +109,15 @@ def main(date:str, currencyType:str, fy:str,
         """
         df = pd.DataFrame(data=summary)
         df["amount"] = pd.to_numeric(df["amount"])
-        df["amount"] = df["amount"].map(currency)
+        trandate = date(asOf[2], asOf[1], asOf[0])
+        if convert:
+            df["amount"].apply(lambda x: c.convert(x, "GBP", "USD"))
 
         # Sets the index to a complete list of categories, filling 0s to ensure complete data
-        df = (df.set_index('category').reindex(["Current Assets", "Fixed Assets", "Other Assets", "Current Liabilities", "Long-Term Liabilities", "Retained Earnings", "Net Income"], fill_value=0)).reset_index()
-
+        df = (df.set_index('category').reindex(["Current Assets", "Fixed Assets", "Other Assets", 
+                                                "Current Liabilities", "Long-Term Liabilities", 
+                                                "Retained Earnings", "Net Income"], fill_value=0)).reset_index()
+        
         # Adds category totals by stitching together given and calculated rows
         totals = pd.DataFrame(data = [
                 {"category": "Total Assets", "amount": sum(df.iloc[0:3]["amount"])},
@@ -114,7 +126,7 @@ def main(date:str, currencyType:str, fy:str,
         df = pd.concat([df.iloc[:3], totals.iloc[0:1], 
                         df.iloc[3:5], totals.iloc[1:2], 
                         df.iloc[5:], totals.iloc[2:3]]).reset_index(drop=True)
-        df = pd.DataFrame(df.loc[:,"amount"]).set_index(df["category"])
+        df = df.set_index(df["category"])
 
         return df
     
@@ -125,7 +137,8 @@ def main(date:str, currencyType:str, fy:str,
         while i < len(accounts):
             cat = accounts[i]["category"]
             try:
-                accounts[i]["percentage"] = float(accounts[i]["amount"]) / float(df[df["category"] == cat]["amount"].item())
+                accounts[i]["percentage"] = (float(accounts[i]["amount"]) / 
+                                             float(position_summary.loc[cat, "amount"]))
             except(ZeroDivisionError):
                 accounts[i]["percentage"] = 0
             if accounts[i]["percentage"] < 0.2:
@@ -203,6 +216,7 @@ def main(date:str, currencyType:str, fy:str,
     curEqu               = currency(total_equity)
     
     balance_script, balance_text, verdict_color, ratio = isBalanced()
+    position_summary["amount"] = position_summary["amount"].map(currency)
 
 
     story = [
@@ -233,4 +247,17 @@ def main(date:str, currencyType:str, fy:str,
     buildPDF(story, path=f"{directory}HealthCheck.pdf")
 
 if __name__ == "__main__":
-    main(["11", "6", "2026"], "GBP (\u00A3)", ["1", "4", "2026"], "", "Consolidated")
+    test_date = datetime.today().strftime('%d-%m-%Y')
+    asOf = test_date.split("-")
+
+    if int(asOf[1]) >= int(alias["fiscal_month"]):
+        fiscal_year = asOf[2]
+    else:
+        fiscal_year = str(int(asOf[2])-1)
+    
+
+    main(date=          ["31", asOf[1], asOf[2]], 
+         currencyType=  "GBP", 
+         fy=            [alias["fiscal_day"], alias["fiscal_month"], fiscal_year], 
+         directory=     "", 
+         subsidiary=    "Consolidated")

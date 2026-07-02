@@ -29,11 +29,7 @@ def operatingActivities(start_date, end_date, subsidiaries):
         data = q.cashflow1b(start_date, end_date, subsidiaries[subsidiary][0])
 
         df = DataFrame(data=data)
-        # for item in df["accountsearchdisplayname"]:
-        #     if item not in index:
-        #         index += [item]
-        # print(index)
-        # df.set_index(index)
+
         df.set_index("accountsearchdisplayname", drop=True, inplace=True) 
         df["amount"] = df["amount"].map(currency)
         opAc[subsidiary] = df["amount"]

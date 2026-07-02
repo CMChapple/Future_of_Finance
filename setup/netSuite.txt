@@ -17,7 +17,7 @@ Tables the queries read:
   transactionaccountingline  (GL posting lines)     -> Transactions (view)  [VERIFY]
 
 
-======= TRANSACTIONS =======
+=================================================    Transactions    =================================================
 # Every financial query reads transaction / transactionline /
 # transactionaccountingline — amount, posting flag, trandate, and the
 # subsidiary foreign key. NetSuite governs SuiteQL access to these tables
@@ -27,6 +27,15 @@ Tables the queries read:
 # rows before trimming anything else.
 Transactions (view)           View     [VERIFY exact permission(s) on your role]
 
+
+=== Confirmed ===
+I did not make good record of what was needed, these are ones I had to add retroactively so they have a confirmed use
++--------PERMISSION----------+---LEVEL----+---NOTE-------------------------------------------------------------------+
+| Bills                      |   View     | View 'Bill' transactions, crucial for most queries                       |
+| Enter Vendor Credits       |   View     | View 'Bill Credit' transaction type, may also be 'Bill Credit' or        |
+|                            |            | 'Vendor  Credit' depending on account settings                           |
+| Expense Report             |   View     | View 'Expense Report' transactions for liability calculations            |
++----------------------------+------------+--------------------------------------------------------------------------+
 
 ===================================================    REPORTS    ===================================================
 
@@ -38,6 +47,7 @@ No reports are required at this time.
 +--------PERMISSION----------+---LEVEL----+---NOTE--------------------------------------------------------------------
 | Accounts                   |   View     | Required for all SQL calls
 | Subsidiaries               |   View     | Required for subsidiary searches. Ignored for consolidated calls.
+| Currency                   |   View     | Required for conversions
 +----------------------------+------------+---------------------------------------------------------------------------
 
 ====================================================    SETUP    ====================================================
@@ -47,11 +57,9 @@ No reports are required at this time.
 | Login Using Access Tokens  |   Full    | Required for token (OAuth 1.0a TBA) authentication at runtime (NOTE: may 
 |                            |           | change for OAuth 2.0 authentication)
 | Manage Accounting Periods  |   View    | 
+| User Access Tokens         |   Full    | Only needed for setup to create the token, can be safely removed
 +----------------------------+-----------+---------------------------------------------------------------------------
 
-# --- setup-time only, NOT needed to run queries ---
-User Access Tokens            Full     # only needed to CREATE the token in the UI; the runtime role does not
-                                       # need it. Can be removed from the integration role.
 
 
 # --- verify ---

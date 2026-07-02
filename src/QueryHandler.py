@@ -49,6 +49,17 @@ def getSubsidiary(names:list):
             subsidiary_IDs[name] = [query(prompt)[0]["id"]]
     return subsidiary_IDs
 
+#  TODO: alias this
+
+def getCurrencies():
+    prompt = """SELECT name, symbol code, displaysymbol sym FROM currency"""
+    output = query(prompt)
+    currencies = {}
+    for i in range(len(output)):
+        currencies[output[i]["name"]] = output[i]
+    return currencies
+        
+
 def getCategories(categories: list, date: str, 
                   subsidiary_id: str = "", startDate = None):
     """
@@ -107,8 +118,7 @@ def getCategories(categories: list, date: str,
         WHERE category IS NOT NULL
         GROUP BY category
         """
-    
-    print(prompt)
+
     return query(prompt)
 
 # I wanted to include getRet... and getNet... in the previous method but they were slowing down performance, even when called seperately due to the size of the COGS category so I left them split
@@ -142,7 +152,6 @@ def getNetIncome(date: str, subsidiary_id: str = "", fy: str = None):
             AND t.{alias['transaction_date']} <= TO_DATE('{date}','DD/MM/YYYY')
             {subsidiary_search}"""
 
-    print(prompt)
     return query(prompt)
 
 def getSignificantAccounts(date:str, fy:str, subsidiary_id:str, head:int):

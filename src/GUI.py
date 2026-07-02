@@ -21,6 +21,7 @@ from PIL import Image, ImageTk, ImageDraw
 from Reports.HealthCheck import main as healthcheck
 from API_Clients.NetSuiteClient import query
 from Styles import COLORS, BASE_FONT
+import QueryHandler as q 
 
 # Directory holding this script, used to build reliable paths to assets.
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -303,7 +304,9 @@ def health_check_window():
     dir_display.pack(side="left")
 
     # --- Row 4: Currency + multi-currency toggle ---
-    currencies = ["GBP (\u00A3)", "USD ($)", "EUR (\u20AC)", "CAD ($)", "AUD ($)", "JPY (\u00A5)"]
+    currencies = []
+    currency = q.getCurrencies()
+    currencies += [f"{currency[name]["code"]} ({currency[name]["sym"]})" for name in currency.keys()]
     currency_var = tk.StringVar()
     grid_label("Currency:", 4)
     currency_field = tk.Frame(form, bg=COLORS["bgc"])
@@ -313,15 +316,23 @@ def health_check_window():
                                      style="Finance.TCombobox", width=12)
     currency_dropdown.set("Select")
     currency_dropdown.pack(side="left", padx=(0, GAP))
-    multi_currency_var = tk.BooleanVar()
-    multi_currency_check = tk.Checkbutton(currency_field, text="Multi-currency",
-                                          variable=multi_currency_var,
-                                          bg=COLORS["bgc"], fg=COLORS["fgc"],
-                                          selectcolor=COLORS["bgc"],
-                                          activebackground=COLORS["bgc"],
-                                          activeforeground=COLORS["fgc"],
-                                          font=(BASE_FONT, 12))
-    multi_currency_check.pack(side="left")
+
+    # --- Row 5: currency mode (no label; two mutually-exclusive radios) ---
+    # Both radios share currency_mode_var, so selecting one clears the other.
+    currency_mode_var = tk.StringVar(value="cosmetic")
+    currency_mode_field = tk.Frame(form, bg=COLORS["bgc"])
+    currency_mode_field.grid(row=5, column=1, sticky="w", pady=GAP // 2)
+    grid_label("Exchange:", 5)
+
+    for text, value in (("Ignore", "cosmetic"),
+                        ("Calculate", "exchange")):
+        tk.Radiobutton(currency_mode_field, text=text, value=value,
+                       variable=currency_mode_var,
+                       bg=COLORS["bgc"], fg=COLORS["fgc"],
+                       selectcolor=COLORS["bgc"],
+                       activebackground=COLORS["bgc"],
+                       activeforeground=COLORS["fgc"],
+                       font=(BASE_FONT, 12)).pack(side="left", padx=(0, GAP))
 
     ############################ ENTER BUTTON ############################
     # Days per month; February is 29 (we assume every year is a leap year).

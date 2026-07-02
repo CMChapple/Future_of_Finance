@@ -13,11 +13,11 @@ d1 = "TO_DATE('01-01-2026','DD-MM-YYYY')"
 d2 = "TO_DATE('07-01-2026','DD-MM-YYYY')"
 
 
-prompt = f"""SELECT t.type, t.tranid, t.trandate, tal.amount FROM transactionaccountingline tal INNER JOIN account a ON tal.account = a.id INNER JOIN transaction t ON tal.transaction = t.id WHERE a.accttype = 'Bank'  AND t.trandate <= TO_DATE('11/06/2026','DD/MM/YYYY') AND t.trandate >= TO_DATE('01/04/2026','DD/MM/YYYY') AND a.accountsearchdisplayname = '1010 Current account Parent' ORDER BY t.trandate, tal.amount"""
+prompt = f"""SELECT t.type, t.trandate, t.tranid, tal.amount FROM transactionaccountingline tal INNER JOIN account a ON tal.account = a.id INNER JOIN transaction t ON tal.transaction = t.id WHERE a.accttype = 'Bank'  AND t.trandate <= TO_DATE('31/07/2026','DD/MM/YYYY') AND t.trandate >= TO_DATE('01/01/2026','DD/MM/YYYY') AND a.accountsearchdisplayname = '1020 Current account Subsidiary 1' ORDER BY t.trandate, tal.amount"""
 
-output = query(prompt=prompt)
+output = query(prompt=prompt, limit=1000, page=1, getAll=False)
 
 
 
 for entry in output:
-    print(entry["amount"], end="\n")
+    print(entry["type"], entry["trandate"], entry["tranid"], entry["amount"], sep=", ", end="\n")

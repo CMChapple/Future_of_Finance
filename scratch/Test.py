@@ -1,12 +1,14 @@
 from sys import path
 path.append(path[0].rstrip("/scratch") + "/src")
 
-from ClaudeClient import ask
-from NetSuiteClient import query
+from API_Clients.ClaudeClient import ask
+from API_Clients.NetSuiteClient import query
 import time
-from ClaudeClient import ask
+import datetime
 from Reports.HealthCheck import main as hc
 import pandas as pd
+from currency_converter import CurrencyConverter
+c = CurrencyConverter()
 
 # from HealthCheck import df
 
@@ -45,4 +47,6 @@ def hcTimeTrial(reps = 10):
     print(times.describe())
     print(times.to_string())
 
-hcTimeTrial()
+# hcTimeTrial()
+
+print(datetime.date(2026, 6, 11))

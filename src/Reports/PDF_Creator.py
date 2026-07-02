@@ -81,7 +81,7 @@ def buildTable(dataframe: DataFrame):
         tableData[0][i] = tableData[0][i].title()
     for _, row in dataframe.iterrows():
         tableData.append(row.tolist())
-        if str(row["category"]).startswith("Total"):
+        if str(row.index).startswith("Total"):
             subtotalRows.append(len(tableData) - 1)
     # Set each subtotal row apart: bold, with the header palette inverted.
     for r in subtotalRows:
