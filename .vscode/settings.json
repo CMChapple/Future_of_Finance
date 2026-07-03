@@ -7,8 +7,32 @@
         "./src/API Clients"
     ],
     "cSpell.words": [
+        "activebackground",
+        "activeforeground",
+        "arrowcolor",
+        "bordercolor",
+        "darkcolor",
+        "ellipsize",
+        "enddate",
+        "fgcb",
+        "fgcd",
+        "fieldbackground",
+        "highlightthickness",
+        "insertbackground",
+        "LANCZOS",
+        "lightcolor",
+        "padx",
+        "pady",
+        "relheight",
+        "relwidth",
+        "relx",
         "Sagrillo",
+        "selectbackground",
+        "selectcolor",
+        "selectforeground",
         "Serhii",
-        "Tymoshenko"
+        "textvariable",
+        "Tymoshenko",
+        "undescriptive"
     ],
 }

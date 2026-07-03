@@ -1,7 +1,7 @@
 """
 @author: Christopher Chapple
 @credits: Christopher Chapple, Serhii Tymoshenko
-@version 0.26.7.2
+@version 0.26.7.3
 @maintainer: Christopher Chapple
 @email: christopher@cloudoingood.com
 @status Development
@@ -18,8 +18,8 @@ if __name__ == "__main__":
 # External imports
 import pandas as pd
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, date
-from currency_converter import CurrencyConverter
+from datetime import datetime, date, timedelta
+from currency_converter import CurrencyConverter, RateNotFoundError
 # Local imports
 from API_Clients.ClaudeClient import ask
 from Reports.PDF_Creator import buildPDF
@@ -31,25 +31,23 @@ from Alias import alias
 toggleAI = False
 
 
-def main(asOf:str, currencyType:str, fy:str, 
-         directory:str, subsidiary:str, nativeCurrency=None,
-         convert=False):
+def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsidiary:str, native_currency=None, convert=True):
     """
     Makes SQL Calls to gather information and prepares 
     it for pdf display, then calls Anthropic to make insights.
 
-    :param date: The "as of" date for the desired report 
+    :param as_of: The "as of" date for the desired report 
         stored in "DD/MM/YYYY" format
-    :type date: str
+    :type as_of: str
     
-    :param currencyType: Holds the type of currency (right now 
+    :param display_currency: Holds the type of currency (right now 
     just for display purposes) as, for example, "USD ($)"
-    :type currencyType: str
+    :type display_currency: str
 
-    :param fy: The start date of the last fiscal year, stored in 
+    :param fiscal_year: The start date of the last fiscal year, stored in 
         DD/MM/YYYY format. Typically 01/01/XXXX but may very from 
         company to company
-    :type fy: str
+    :type fiscal_year: str
 
     :param directory: The path to the desired download location for
         the completed pdf. Passed through this method so that it can 
@@ -60,15 +58,36 @@ def main(asOf:str, currencyType:str, fy:str,
     :param subsidiary: The targeted subsidiary of the report
     """
 
-    c = CurrencyConverter()
-    symbol = currencyType.split("(")[1].strip(")")  # "USD ($)" -> "$"
-    date = f"{asOf[0]}/{asOf[1]}/{asOf[2]}"
-    fyDate = f"{fy[0]}/{fy[1]}/{fy[2]}"
-    if not nativeCurrency:
-        nativeCurrency = currencyType
+    c = CurrencyConverter()                             # Converter object to handle calculations
+    symbol = display_currency[3:].strip(" ()")          # Character(s) that represent the chosen currency
+    as_of = f"{as_of[0]}/{as_of[1]}/{as_of[2]}"         # The requested report date
+    fyDate = f"{fiscal_year[0]}/{fiscal_year[1]}/{fiscal_year[2]}"  # The day the fiscal year starts
+    
+    if not native_currency or native_currency == "":    # If no native currency is given, set it to the display
+        native_currency = display_currency
+        convert = False                                 # Disable conversion to avoid unnecessary rounding errors
 
     subsidiary_id = q.getSubsidiary([subsidiary])[subsidiary]
 
+    def convertCurrency(amount:float, date:str):
+        """ Converts a currency between display_currency and native_currency, using currency_converter to get the  European Central Bank's conversion rate for the given date. If date does not have a conversion (such as the case where a transaction from the current period is called) the next date within a month will be called. Should this fail it will raise a RateNotFoundError from the currency_converter library.
+        
+        :param amount: The monetary amount to be converted
+        :type amount: float
+        :param date: The date of the conversion. Must be passed as a string of format "dd/mm/yyyy" and may be within 31 days of the closest logged exchange rate. 
+        :type date: str
+        :rtype: float
+        """
+        convert_date = datetime.strptime(date, "%d/%m/%Y").date()
+        iteration = 0
+        while iteration < 31: # Gets the closest day within a month
+            try:
+                # Gets the exchanged amount rounded to the nearest cent
+                return float(f"{c.convert(amount, native_currency[:3], display_currency[:3], convert_date):.2f}")
+            except(RateNotFoundError): #RateNotFoundError raised when date is not valid, catch and find working date
+                iteration = iteration + 1
+                convert_date = convert_date - timedelta(days=1)
+        raise RateNotFoundError     # Throws caught exception should it be unfixable
 
     def callQueries():
         """
@@ -81,23 +100,24 @@ def main(asOf:str, currencyType:str, fy:str,
         :rtype: tuple
         """
 
+        # All queries are executed simultaneously to reduce impact of the overhead time cost of API calls
         with ThreadPoolExecutor(max_workers=4) as ex:
             f_summary   = ex.submit(q.getCategories,
                                     ["Current Assets", "Fixed Assets", 
                                      "Other Assets", "Current Liabilities", 
                                      "Long-Term Liabilities"],
-                                    date, subsidiary_id)
-            f_netincome = ex.submit(q.getNetIncome, date, subsidiary_id, fyDate)
-            f_retained  = ex.submit(q.getRetainedEarnings, date, subsidiary_id, fyDate)
-            f_cats      = ex.submit(q.getSignificantAccounts, date, fyDate, subsidiary_id, 3)
+                                    as_of, subsidiary_id)
+            f_netincome = ex.submit(q.getNetIncome, as_of, subsidiary_id, fyDate)
+            f_retained  = ex.submit(q.getRetainedEarnings, as_of, subsidiary_id, fyDate)
+            f_cats      = ex.submit(q.getSignificantAccounts, as_of, fyDate, subsidiary_id, 3)
 
-        summary = f_summary.result()
-        summary += [{"category":"Net Income", 
-                     "amount":f_netincome.result()[0]["net_income"]}]
-        summary += [{"category":"Retained Earnings", 
-                     "amount":f_retained.result()[0]["retained_earnings"]}]
-        accounts = f_cats.result()
-        return summary, accounts
+        # Compiles the results of the queries into their respective lists
+        summary =  f_summary.result()    # The position summary without the net or retained income
+        summary += f_netincome.result()  # The net income
+        summary += f_retained.result()   # The retained income
+        accounts = f_cats.result()       # The significant accounts
+
+        return summary, accounts    # Return the two lists as a tuple
     
 
     def buildSummaryDF():
@@ -105,13 +125,20 @@ def main(asOf:str, currencyType:str, fy:str,
         Takes the previously build dictionary and turns it into a 
         dataframe then adds category total rows
 
-        :rtype: DataFrame
+        :rtype: DataFrame  
         """
-        df = pd.DataFrame(data=summary)
-        df["amount"] = pd.to_numeric(df["amount"])
-        trandate = date(asOf[2], asOf[1], asOf[0])
-        if convert:
-            df["amount"].apply(lambda x: c.convert(x, "GBP", "USD"))
+
+        df = pd.DataFrame(data=summary)             # Loads position summary data from callQueries method
+        df["amount"] = pd.to_numeric(df["amount"])  # Converts string amounts to numerical values
+
+            
+        if convert:                                 # Only executes if the user has requested a conversion
+            for row in range(len(df["amount"])):    # Iterates through the df rows and converts each amount
+                df.loc[row, "amount"] = convertCurrency(amount=df.loc[row, "amount"], date=df.loc[row, "period"])
+
+        # Sums amounts by categories, eliminating periods
+        df = df.groupby("category", as_index=False).agg(amount=("amount", 'sum'))
+
 
         # Sets the index to a complete list of categories, filling 0s to ensure complete data
         df = (df.set_index('category').reindex(["Current Assets", "Fixed Assets", "Other Assets", 
@@ -126,43 +153,57 @@ def main(asOf:str, currencyType:str, fy:str,
         df = pd.concat([df.iloc[:3], totals.iloc[0:1], 
                         df.iloc[3:5], totals.iloc[1:2], 
                         df.iloc[5:], totals.iloc[2:3]]).reset_index(drop=True)
+         # Sets index making it easier to parse, does not drop category column as it is needed
         df = df.set_index(df["category"])
 
         return df
     
+    #TODO needs more comments (and methods below)
+    def buildSignificanceDF(threshold=0.2):
+        """ Builds a DataFrame containing significant accounts, defined by consisting of <threshold>% of their respective category. The query grabs the top 3 (TODO fix) and then the method computes their respective percentage, and formats the amount.
 
-    def buildSignificanceDF():
-        rows = []
-        i = 0
-        while i < len(accounts):
-            cat = accounts[i]["category"]
+        :rtype: DataFrame
+        :returns: Consists of columns "account", "category", "percentage", and "amount".
+        """
+
+        rows = []                           # An empty list to be filled with the DF's rows
+        item = 0 
+        while item < len(accounts): #TODO Moving away from undescriptive 'i' iterator, but find better word than 'item'
+            
+            category = accounts[item]["category"]
+
             try:
-                accounts[i]["percentage"] = (float(accounts[i]["amount"]) / 
-                                             float(position_summary.loc[cat, "amount"]))
-            except(ZeroDivisionError):
-                accounts[i]["percentage"] = 0
-            if accounts[i]["percentage"] < 0.2:
-                accounts.pop(i)
+                amount = float(accounts[item]["amount"])
+                if convert:
+                    amount = convertCurrency(amount, as_of)
+                # ratio now uses converted numerator vs converted denominator
+                accounts[item]["percentage"] = float(amount) / float(position_summary.loc[category, "amount"])
+            except(ZeroDivisionError): # If the category balances to 0, protect against division error
+                accounts[item]["percentage"] = 0
+
+            if accounts[item]["percentage"] < threshold:
+                accounts.pop(item)
                 continue
-            accounts[i]["percentage"] = percentage(accounts[i]["percentage"])
-            accounts[i]["category"] = cat
-            accounts[i]["amount"] = currency(float(accounts[i]["amount"]))
-            i += 1
+            
+            accounts[item]["percentage"] = percentage(accounts[item]["percentage"])
+            accounts[item]["amount"] = currency(amount, symbol)
+            item += 1
         rows += accounts
     
 
         df = pd.DataFrame(data=rows)
+        print(df)
         df = df.iloc[:,[0,2,3,1]]
         return df
     
     def isBalanced():
-        balanced = currencyTotalAssets == currency(total_liabilities + total_equity)
+        balanced = currencyTotalAssets == currency(total_liabilities + total_equity, symbol)
         if balanced:
-            balance_script = f"""Your <b>Assets</b> ({currencyTotalAssets}) are equal to your <b>Liabilities</b> ({curLia}) plus your <b>Equity</b> ({curEqu}) which is {currency(total_liabilities + total_equity)}.""" 
+            balance_script = f"""Your <b>Assets</b> ({currencyTotalAssets}) are equal to your <b>Liabilities</b> ({curLia}) plus your <b>Equity</b> ({curEqu}).""" 
             balance_text = "<b>Your books are balanced.</b>"
             verdict_color = "#009130"
         else:
-            balance_script = f"""Your <b>Assets</b> ({currencyTotalAssets}) are <b>not equal</b> to your <b>Liabilities</b> ({curLia}) plus your <b>Equity</b> ({curEqu}) which is {currency(total_liabilities + total_equity)}."""
+            balance_script = f"""Your <b>Assets</b> ({currencyTotalAssets}) are <b>not equal</b> to your <b>Liabilities</b> ({curLia}) plus your <b>Equity</b> ({curEqu}) which is {currency(total_liabilities + total_equity, symbol)}."""
             balance_text = "<b>Your books are not balanced.</b>"
             verdict_color = "#D10000"
 
@@ -211,29 +252,30 @@ def main(asOf:str, currencyType:str, fy:str,
     total_liabilities    = position_summary.loc["Total Liabilities", "amount"]
     total_equity         = position_summary.loc["Total Equity", "amount"]
 
-    currencyTotalAssets  = currency(total_assets)
-    curLia               = currency(total_liabilities)
-    curEqu               = currency(total_equity)
+    currencyTotalAssets  = currency(total_assets, symbol)
+    curLia               = currency(total_liabilities, symbol)
+    curEqu               = currency(total_equity, symbol)
     
     balance_script, balance_text, verdict_color, ratio = isBalanced()
-    position_summary["amount"] = position_summary["amount"].map(currency)
+    position_summary["amount"] = position_summary["amount"].map(currency, currency=symbol)
 
 
     story = [
         f'<font color="{COLORS["fgc"]}">Financial Report: {subsidiary}</font>',
         [
-            f"As of {date} | Currency: {currencyType}",
+            f"As of {as_of} | Currency: {display_currency}",
             [
                 "Position Summary",
                 [[[
                     position_summary,
+                    "<i>Currencies are converted using the European Central Bank's conversions</i>",
                     balance_script + f'<font color="{verdict_color}">{balance_text}</font>'
                 ]]],
                 "Health Check",
                 [
                     f"Current Ratio: {ratio:.2f}",
                     [[
-                        f"<i>Current Ratio = Current Assets ÷ Current Liabilities = {currency(current_assets)} ÷ {currency(current_liabilities)}</i>",
+                        f"<i>Current Ratio = Current Assets ÷ Current Liabilities = {currency(current_assets, symbol)} ÷ {currency(current_liabilities, symbol)}</i>",
                         significant_accounts,
                     ]]
                 ],
@@ -247,17 +289,18 @@ def main(asOf:str, currencyType:str, fy:str,
     buildPDF(story, path=f"{directory}HealthCheck.pdf")
 
 if __name__ == "__main__":
-    test_date = datetime.today().strftime('%d-%m-%Y')
-    asOf = test_date.split("-")
+    test_date = "30-6-2026"
+    as_of = test_date.split("-")
 
-    if int(asOf[1]) >= int(alias["fiscal_month"]):
-        fiscal_year = asOf[2]
+    if int(as_of[1]) >= int(alias["fiscal_month"]):
+        fiscal_year = as_of[2]
     else:
-        fiscal_year = str(int(asOf[2])-1)
+        fiscal_year = str(int(as_of[2])-1)
     
 
-    main(date=          ["31", asOf[1], asOf[2]], 
-         currencyType=  "GBP", 
-         fy=            [alias["fiscal_day"], alias["fiscal_month"], fiscal_year], 
+    main(as_of=          ["30", as_of[1], as_of[2]], 
+         display_currency=  "GBP ($)" , 
+         fiscal_year=            [alias["fiscal_day"], alias["fiscal_month"], fiscal_year], 
          directory=     "", 
-         subsidiary=    "Consolidated")
+         subsidiary=    "Consolidated",
+         native_currency= "GBP")

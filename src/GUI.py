@@ -3,7 +3,7 @@
 """
 @author: Christopher Chapple
 @credits: Christopher Chapple, Serhii Tymoshenko
-@version 0.26.6.24
+@version 0.26.7.3
 @maintainer: Christopher Chapple
 @email: christopher@cloudoingood.com
 @status Development
@@ -18,7 +18,7 @@ import os
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 from PIL import Image, ImageTk, ImageDraw
-from Reports.HealthCheck import main as healthcheck
+from Reports.HealthCheck import main as health_check
 from API_Clients.NetSuiteClient import query
 from Styles import COLORS, BASE_FONT
 import QueryHandler as q 
@@ -48,13 +48,13 @@ def make_round_rect_image(width:int, height:int, radius:int, color:str, ss=4):
     :param height: The height of the drawn rectangle
     :type height: int
 
-    :param radius: The radius or roundedness of the rectangle edge
+    :param radius: The radius or roundness of the rectangle edge
     :type radius: int
 
     :param color: The hexadecimal code for the fill color
     :type color: str
 
-    :param ss: The supersampling factor, decides how smooth an image is while shrinking in exchange for higher render costs.
+    :param ss: The super-sampling factor, decides how smooth an image is while shrinking in exchange for higher render costs.
     :type ss: int
 
     :returns: A canvas object that is a rectangle with rounded edges
@@ -167,13 +167,14 @@ def make_placeholder_entry(parent, placeholder, width, textvariable=None):
 
 def health_check_window():
 
-    WIN_W, WIN_H = 600, 400   # Main window dimensions
+    WIN_W, WIN_H = 600, 500   # Main window dimensions
     BORDER_PAD = 10           # Inset of the inner "card" from the window edge
 
     """Open the data-collection window for the NetSuite Health Check script."""
     window = tk.Tk()
     window.title("Health Check")
-    window.geometry("600x400")
+    window.geometry(f"{WIN_W}x{WIN_H}")
+    window.resizable(False, False)
     window.configure(bg=COLORS["bgc"])
 
     # ttk widgets ignore bg/fg; they are themed through a Style object. The
@@ -184,7 +185,7 @@ def health_check_window():
                     fieldbackground=COLORS["bgc"],   # the text field area
                     background=COLORS["fgcd"],       # the arrow button area
                     foreground=COLORS["fgc"],        # the text color
-                    arrowcolor=COLORS["fgc"],
+                    arrowcolor=COLORS["bgc"],
                     bordercolor=COLORS["fgc"],
                     lightcolor=COLORS["bgc"],
                     darkcolor=COLORS["bgc"])
@@ -247,7 +248,7 @@ def health_check_window():
     grid_label("As of:", 0)
     day_dropdown, month_dropdown, year_dropdown = date_field(0, day_var, month_var, year_var)
 
-    # --- Row 1: Fiscal year start ---
+    #################### Row 1: Fiscal year start ####################
     fy_day_var = tk.StringVar()
     fy_month_var = tk.StringVar()
     fy_year_var = tk.StringVar()
@@ -255,7 +256,7 @@ def health_check_window():
     fy_day_dropdown, fy_month_dropdown, fy_year_dropdown = date_field(
         1, fy_day_var, fy_month_var, fy_year_var)
 
-    # --- Row 2: Subsidiary (populated live from NetSuite) ---
+    ####### Row 2: Subsidiary (populated live from NetSuite) #######
     subsidiaries = ["Consolidated"]
     subsidiaries += [row["name"] for row in query("SELECT name FROM subsidiary s")]
     subsidiary_var = tk.StringVar()
@@ -266,10 +267,7 @@ def health_check_window():
     subsidiary_dropdown.set("Select")
     subsidiary_dropdown.grid(row=2, column=1, sticky="w", pady=GAP // 2)
 
-    # --- Row 3: Directory (chosen via the native folder picker) ---
-    # dir_var holds the FULL path (passed to HealthCheck); dir_display_var holds
-    # the ellipsized version that's actually shown, so long paths don't stretch
-    # the layout.
+    ####### Row 3: Directory (chosen via the native folder picker) #######
     dir_var = tk.StringVar()
     dir_display_var = tk.StringVar(value="No folder selected")
     grid_label("Directory:", 3)
@@ -278,7 +276,7 @@ def health_check_window():
 
     def ellipsize_path(path, max_chars=40):
         """Trim a long path to its tail, prefixed with an ellipsis (keeps the
-        end, where the chosen folder is most recognisable)."""
+        end, where the chosen folder is most recognizable)."""
         if len(path) <= max_chars:
             return path
         return "…" + path[-(max_chars - 1):]
@@ -303,26 +301,38 @@ def health_check_window():
                            fg=COLORS["fgc"], font=(BASE_FONT, 10), anchor="w")
     dir_display.pack(side="left")
 
-    # --- Row 4: Currency + multi-currency toggle ---
-    currencies = []
-    currency = q.getCurrencies()
-    currencies += [f"{currency[name]["code"]} ({currency[name]["sym"]})" for name in currency.keys()]
+    # Shared currency options for both the native and report currency pickers.
+    currencies = ["USD ($)", "EUR (\u20AC)", "GBP (\u00A3)", "JPY (\u00A5)", "BGN (\u043B\u0432)", "CYP (\u00A3)", "CZK (K\u010D)", "DKK (kr)", "HUF (Ft)", "PLN (z\u0142)", "RON (lei)", "SEK (kr)", "CHF (Fr)", "ISK (kr)", "NOK (kr)",  "TRY (\u20BA)", "AUD ($)", "BRL (R$)", "CAD ($)", "CNY (\u00A5)", "HKD ($)", "IDR (Rp)", "ILS (\u20AA)", "INR (\u20B9)", "KRW (\u20A9)", "MXN ($)", "MYR (RM)", "NZD ($)", "PHP (\u20B1)", "SGD ($)", "THB (\u0E3F)", "ZAR (R)"]
+
+    # --- Row 4: Native currency ---
+    native_currency_var = tk.StringVar()
+    grid_label("Native Currency:", 4)
+    native_currency_field = tk.Frame(form, bg=COLORS["bgc"])
+    native_currency_field.grid(row=4, column=1, sticky="w", pady=GAP // 2)
+    native_currency_dropdown = ttk.Combobox(native_currency_field,
+                                            textvariable=native_currency_var,
+                                            values=currencies, state="readonly",
+                                            style="Finance.TCombobox", width=12)
+    native_currency_dropdown.set("Select")
+    native_currency_dropdown.pack(side="left", padx=(0, GAP))
+
+    # --- Row 5: Report currency ---
     currency_var = tk.StringVar()
-    grid_label("Currency:", 4)
+    grid_label("Currency:", 5)
     currency_field = tk.Frame(form, bg=COLORS["bgc"])
-    currency_field.grid(row=4, column=1, sticky="w", pady=GAP // 2)
+    currency_field.grid(row=5, column=1, sticky="w", pady=GAP // 2)
     currency_dropdown = ttk.Combobox(currency_field, textvariable=currency_var,
                                      values=currencies, state="readonly",
                                      style="Finance.TCombobox", width=12)
     currency_dropdown.set("Select")
     currency_dropdown.pack(side="left", padx=(0, GAP))
 
-    # --- Row 5: currency mode (no label; two mutually-exclusive radios) ---
+    # --- Row 6: currency mode (two mutually-exclusive radios) ---
     # Both radios share currency_mode_var, so selecting one clears the other.
     currency_mode_var = tk.StringVar(value="cosmetic")
     currency_mode_field = tk.Frame(form, bg=COLORS["bgc"])
-    currency_mode_field.grid(row=5, column=1, sticky="w", pady=GAP // 2)
-    grid_label("Exchange:", 5)
+    currency_mode_field.grid(row=6, column=1, sticky="w", pady=GAP // 2)
+    grid_label("Exchange:", 6)
 
     for text, value in (("Ignore", "cosmetic"),
                         ("Calculate", "exchange")):
@@ -353,11 +363,11 @@ def health_check_window():
     def validate_inputs():
         """Return an error message for the first problem found, else None."""
         asof = (day_dropdown.get(), month_dropdown.get(), year_dropdown.get())
-        fy = (fy_day_dropdown.get(), fy_month_dropdown.get(), fy_year_dropdown.get())
+        fiscal_year = (fy_day_dropdown.get(), fy_month_dropdown.get(), fy_year_dropdown.get())
 
         # 1. Nothing left blank or still showing a placeholder.
         placeholders = {"DD", "MM", "YYYY"}
-        if any(not v.strip() or v in placeholders for v in asof + fy):
+        if any(not v.strip() or v in placeholders for v in asof + fiscal_year):
             return "Please fill in all date fields."
         if currency_dropdown.get() == "Select":
             return "Please select a currency."
@@ -370,14 +380,14 @@ def health_check_window():
         message = validate_date(*asof, "as of")
         if message:
             return message
-        message = validate_date(*fy, "fiscal year start")
+        message = validate_date(*fiscal_year, "fiscal year start")
         if message:
             return message
 
         # 3. Fiscal year start must be on or before the as-of date.
         # Compare as (year, month, day) tuples for chronological ordering.
         asof_key = (int(asof[2]), int(asof[1]), int(asof[0]))
-        fy_key = (int(fy[2]), int(fy[1]), int(fy[0]))
+        fy_key = (int(fiscal_year[2]), int(fiscal_year[1]), int(fiscal_year[0]))
         if fy_key > asof_key:
             return "The fiscal year start must be on or before the as-of date."
 
@@ -390,12 +400,16 @@ def health_check_window():
             popup(error, title="Invalid Input")
             return
 
-        healthcheck(
+        # "exchange" (Calculate) -> True, "cosmetic" (Ignore) -> False
+        convert = currency_mode_var.get() == "exchange"
+        health_check(
             [day_dropdown.get(), month_dropdown.get(), year_dropdown.get()],
             currency_dropdown.get(),
             [fy_day_dropdown.get(), fy_month_dropdown.get(), fy_year_dropdown.get()],
             dir_var.get()+"/",
-            subsidiary_dropdown.get()
+            subsidiary_dropdown.get(),
+            native_currency=native_currency_dropdown.get(),
+            convert=convert
         )
         # Popup is shown while the window still exists (it acts as the parent),
         # then we tear down this window and reopen the main screen.

@@ -14,18 +14,15 @@ COLORS = {
 
 BASE_FONT = "Proxima Nova"   # Default font family used throughout the UI
 
-#TODO add more characters
-currencies = {"GBP" : "\u00A3", "USD" : "$", "CAN" : "$"}
-
 def currency(amount:float, currency:str):
     """Takes a float and a currency and returns the float in
     $x,xxx.xx or ($x,xxx.xx) format ($ being an example symbol)
     """
     amount = float(amount)
     if amount >= 0:
-        return f"{currencies[currency]}{amount:,.2f}"
+        return f"{currency}{amount:,.2f}"
     else:
-        return f"({currencies[currency]}{-1*amount:,.2f})"
+        return f"({currency}{-1*amount:,.2f})"
     
 def percentage(probability:float):
     return f"{probability*100:.2f}%"

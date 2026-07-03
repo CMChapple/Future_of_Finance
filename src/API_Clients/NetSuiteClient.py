@@ -1,8 +1,24 @@
+"""
+@author: Christopher Chapple
+@credits: Christopher Chapple, Serhii Tymoshenko
+@version 0.26.7.3
+@maintainer: Christopher Chapple
+@email: christopher@cloudoingood.com
+@status Development
+
+The Future of Finance — NetSuiteClient
+
+API handler that sends SQL queries to the SuiteQL API
+"""
+
 from requests_oauthlib import OAuth1
 import requests
 from API_Clients.API_KeyStore import get_api_key as key
 
-# Stored in plain text TODO fix later
+
+class BadOutputException(Exception):
+    pass
+
 options = key("NetSuite")
 
 def build_netsuite_auth(options=options):
@@ -19,7 +35,7 @@ session = requests.Session()
 netsuite_authorization = build_netsuite_auth()
 
 
-url = f"https://{options["accountNumber"]}.suitetalk.api.netsuite.com/services/rest/query/v1/suiteql"
+
 
 def query(prompt: str, *, 
           auth:OAuth1 =netsuite_authorization, target:str="items", 
@@ -40,36 +56,41 @@ def query(prompt: str, *,
     :param page: The offset divided by the limit, allows to view a set of items
 
     :param getAll: When True, ignore limit and collect all results by recursively scanning each page
+
+    :raises: BadOutputException: when json output is an error message, caused by a faulty query
     """
     
     # Key Word storage for recursive calling
-    kwargs = {"prompt":prompt ,"auth":auth, "target":target, "hasLinks":hasLinks, "limit":limit, "page": page+1, "getAll":getAll}
+    kwargs = {"prompt":prompt ,"auth":auth, "target":target, 
+              "hasLinks":hasLinks, "limit":limit, "page": page+1, 
+              "getAll":getAll}
+    
+    headers = {"Content-Type": "application/json", "Prefer": "transient"}      # Request Header
+    url = f"https://{options["accountNumber"]}.suitetalk.api.netsuite.com/services/rest/query/v1/suiteql"
 
-    headers = {"Content-Type": "application/json", "Prefer": "transient"}
-
+    # Sends a json request to the NetSuite servers and receives a json output
     output = session.post(
         f"{url}?limit={limit}&offset={page*limit}",
-        auth=auth, headers=headers, json={"q": prompt}, timeout=30
+        auth=auth, headers=headers, json={"q": prompt}, 
+        timeout=30
     ).json()
 
     result = []
-    try:
-        if target == 'items' and not hasLinks:
-            for i in range(0, len(output[target])):
-                output[target][i].pop('links')
-            result += output[target]
-        elif target is None:
+    try: # If output is an error message, the code will error triggering the try/catch
+        if target == 'items' and not hasLinks:        # If the user requests just the contents of the output...
+            for item in range(len(output['items'])):  # For dictionary in the output list
+                output['items'][item].pop('links')    # Remove the links keyword
+            result += output['items']
+        elif target is None:                          # None = entire output, untrimmed
             result += output
-        else:
+        else:                                         # Return requested target
             result += output[target]
 
         if bool(output["hasMore"]) and getAll:
             result += query(**kwargs)
-    except Exception as exc:
-        # NetSuite returns its error detail in the JSON body, so surface both
-        # the exception and that body rather than swallowing them — this is
-        # where SuiteQL syntax errors actually show up.
-        print(f"NetSuite query failed: {exc}")
-        print(output)
+
+    except Exception as exc: # If the code does fail then print the exception, prompt, and output for debug
+        print(f"NetSuite query failed: {exc}", prompt, output, sep="\n\n")
+        raise BadOutputException()
 
     return result
