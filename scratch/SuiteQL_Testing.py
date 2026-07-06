@@ -13,11 +13,11 @@ d1 = "TO_DATE('01-01-2026','DD-MM-YYYY')"
 d2 = "TO_DATE('07-01-2026','DD-MM-YYYY')"
 
 
-prompt = f"""SELECT t.type, t.trandate, t.tranid, tal.amount FROM transactionaccountingline tal INNER JOIN account a ON tal.account = a.id INNER JOIN transaction t ON tal.transaction = t.id WHERE a.accttype = 'Bank'  AND t.trandate <= TO_DATE('31/07/2026','DD/MM/YYYY') AND t.trandate >= TO_DATE('01/01/2026','DD/MM/YYYY') AND a.accountsearchdisplayname = '1020 Current account Subsidiary 1' ORDER BY t.trandate, tal.amount"""
+prompt = f"""SELECT accountsearchdisplayname, acctnumber, accttype FROM account WHERE UPPER(accountsearchdisplayname) LIKE '%TAX%' OR UPPER(accountsearchdisplayname) LIKE '%VAT%' ORDER BY accttype"""
 
-output = query(prompt=prompt, limit=1000, page=1, getAll=False)
+output = query(prompt=prompt, limit=1000, page=0, getAll=False)
 
 
 
 for entry in output:
-    print(entry["type"], entry["trandate"], entry["tranid"], entry["amount"], sep=", ", end="\n")
+    print(entry["accountsearchdisplayname"], sep=", ", end="\n")

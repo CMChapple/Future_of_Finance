@@ -1,0 +1,1 @@
+native_currency="GBP (\u00A3)"

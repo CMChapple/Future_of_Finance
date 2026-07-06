@@ -5,12 +5,15 @@ if __name__ == "__main__":
     import sys, os
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from pandas import DataFrame
+from pandas import DataFrame, Series, concat, to_numeric
+from numpy import sum
+from Alias import alias
 from numpy import nan
 from API_Clients.ClaudeClient import ask
 from Reports.PDF_Creator import buildPDF
-from Styles import COLORS, currency, percentage
+from Styles import COLORS, currency
 import QueryHandler as q
+from concurrent.futures import ThreadPoolExecutor
 
 
 
@@ -25,39 +28,78 @@ def operatingActivities(start_date, end_date, subsidiaries):
     index = []
 
     opAc = DataFrame()
-    for subsidiary in subsidiaries.keys():
+    def buildColumn(subsidiary):
         data = q.cashflow1b(start_date, end_date, subsidiaries[subsidiary][0])
+        net = q.getNetIncome(end_date, subsidiaries[subsidiary], start_date)
+        net = DataFrame(net)
+        net["amount"] = to_numeric(net["amount"])
+        net = DataFrame({"amount":net["amount"].sum()}, index=["Net Income"])
 
         df = DataFrame(data=data)
 
-        df.set_index("accountsearchdisplayname", drop=True, inplace=True) 
-        df["amount"] = df["amount"].map(currency)
-        opAc[subsidiary] = df["amount"]
+        df.set_index("account", drop=True, inplace=True) 
+        df["amount"] = to_numeric(df["amount"])
 
+        df = concat([df, DataFrame({"amount":df.loc["Tax on Purchases"]["amount"] + df.loc["Tax on Sales"]["amount"]}, index=["Sales Tax Payable"])])
+
+        df.drop("Tax on Purchases", axis=0, inplace=True)
+        df.drop("Tax on Sales", axis=0, inplace=True)
+
+        df = concat([df, DataFrame({"amount":df["amount"].sum()}, index=["Total Adjustments"])])
+
+        df = df.reindex(["Accounts Receivable", "Pledges Receivable", "Grants Receivable", "Inventory Asset", "Prepaid Expenses", "Accounts Payable", "Sales Tax Payable", "Total Adjustments"], fill_value=nan)
+
+        total_operating = sum([net["amount"], df.loc["Total Adjustments"]])
+        df = concat([DataFrame({"amount":net["amount"]}, index=["Net Income"]), df, 
+                     DataFrame({"amount":total_operating}, 
+                               index = ["Total Operating Activities"])])
+        
+        return df
+
+    threads = {}
+    with ThreadPoolExecutor(max_workers=len(subsidiaries)) as ex:
+        for subsidiary in subsidiaries:
+            threads[subsidiary] = ex.submit(buildColumn, subsidiary)
+    
+    for subsidiary in threads.keys():
+        opAc[subsidiary] = threads[subsidiary].result()
+    
+    opAc = opAc.map(currency, currency="$")
     opAc = opAc.replace(nan, "-")
     print(opAc)
-    
+    opAc.insert(0,"category", opAc.index)
+    return opAc
 
 
-    # print(data)
+def investingActivities():
+    ""
 
 
 
-    # df = DataFrame(data=data)
 
-    # print(df)
 
 
 
 def main(start_date:list = ["1","1","2026"], 
-         end_date:list = ["31","5","2026"],
+         end_date:list = ["30","6","2026"],
          subsidiaries:list = ["Consolidated", "Subsidiary 1", "Subsidiary 2"]):
     start_date = f"{start_date[0]}/{start_date[1]}/{start_date[2]}"
     end_date = f"{end_date[0]}/{end_date[1]}/{end_date[2]}"
 
     subsidiary_IDs = q.getSubsidiary(subsidiaries)
 
-    operatingActivities(start_date, end_date, subsidiary_IDs)
+    opAc = operatingActivities(start_date, end_date, subsidiary_IDs)
+
+
+    story = [ "Consolidated Cash Flow Statement",
+                [ f"Reporting Period: {start_date}-{end_date}",
+                 [ "Section 1 - Cash Flow Summary",
+                     ["1b. Operating Activity Details",
+                         [[
+                             opAc
+                         ]]
+                    ]]]]
+    buildPDF(story, "CashFlowStatement.pdf")
 
 if __name__ == "__main__":
     main()

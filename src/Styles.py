@@ -1,3 +1,4 @@
+from numpy import nan
 
 # Central color palette so the whole UI can be re-themed from one place.
 COLOR_OFFSET = 20
@@ -14,15 +15,20 @@ COLORS = {
 
 BASE_FONT = "Proxima Nova"   # Default font family used throughout the UI
 
-def currency(amount:float, currency:str):
+def currency(amount, currency:str, accuracy=2):
     """Takes a float and a currency and returns the float in
     $x,xxx.xx or ($x,xxx.xx) format ($ being an example symbol)
     """
-    amount = float(amount)
-    if amount >= 0:
+    if amount == nan:
+        return nan
+    elif amount >= 0:
+        amount = float(amount)
         return f"{currency}{amount:,.2f}"
-    else:
+    elif amount < 0:
+        amount = float(amount)
         return f"({currency}{-1*amount:,.2f})"
+    else:
+        return amount
     
 def percentage(probability:float):
     return f"{probability*100:.2f}%"

@@ -48,16 +48,17 @@ styles.add(ParagraphStyle(
 tableStyle = [
     # Header row: teal background, light accent text, bold.
     ("BACKGROUND",    (0, 0), (-1, 0), COLORS["bgc"]),
+    ("BACKGROUND",    (0, 1), (0, -1), COLORS["fgcb"]),
     ("TEXTCOLOR",     (0, 0), (-1, 0), COLORS["fgc"]),
     ("FONTNAME",      (0, 0), (-1, 0), "Helvetica-Bold"),
     # Numbers read better flush-right.
-    ("ALIGN",         (1, 0), (1, -1), "RIGHT"),
+    ("ALIGN",         (1, 0), (-1, -1), "RIGHT"),
     # No grid lines — keep it clean; just a little padding so cells breathe.
     ("TOPPADDING",    (0, 0), (-1, -1), 4),
     ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
     ("LEFTPADDING",   (0, 0), (-1, -1), 8),
     ("RIGHTPADDING",  (0, 0), (-1, -1), 8),
-    ("ROWBACKGROUNDS", (0, 1), (-1, -1), [COLORS["white"], COLORS["grey"]]),
+    ("ROWBACKGROUNDS", (1, 1), (-1, -1), [COLORS["white"], COLORS["grey"]]),
 ]
 
 tableOrigin = tableStyle[:]
@@ -81,16 +82,13 @@ def buildTable(dataframe: DataFrame):
         tableData[0][i] = tableData[0][i].title()
     for _, row in dataframe.iterrows():
         tableData.append(row.tolist())
-        if str(row.index).startswith("Total"):
+        if str(row["category"]).startswith("Total"):
             subtotalRows.append(len(tableData) - 1)
     # Set each subtotal row apart: bold, with the header palette inverted.
     for r in subtotalRows:
         tableStyle.append(("FONTNAME",   (0, r), (-1, r), "Helvetica-Bold"))
         tableStyle.append(("BACKGROUND", (0, r), (-1, r), COLORS["fgc"]))
         tableStyle.append(("TEXTCOLOR",  (0, r), (-1, r), COLORS["bgc"]))
-    # Stretch the table across the full text frame (page width minus the L/R
-    # margins) so it occupies the page. 70/30 favors the category labels over
-    # the amount column.
     frameWidth = PAGE_WIDTH - (8 * margins[0])
     numCol = len(tableData[0])
     if numCol <= 3:

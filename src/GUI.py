@@ -423,6 +423,100 @@ def health_check_window():
 
     window.mainloop()
 
+
+def options_pane():
+    """Open the settings window: tab buttons on the left select a setup file,
+    which is shown in (and saved from) an editable text box on the right."""
+
+    WIN_W, WIN_H = 600, 400   # Window dimensions
+    BORDER_PAD = 10           # Inset of the inner "card" from the window edge
+    SETUP_DIR = os.path.join(SCRIPT_DIR, "..", "setup")
+
+    # Tab name -> settings file it edits. Add future tabs here.
+    TABS = {"General": "generalSettings.txt",
+            "API": "apiSettings.txt",
+            "Alias": "alias.txt"}
+
+    window = tk.Tk()
+    window.title("Settings")
+    window.geometry(f"{WIN_W}x{WIN_H}")
+    window.resizable(False, False)
+    window.configure(bg=COLORS["bgd"])
+
+    ############################ BORDER FRAME ############################
+    card_w, card_h = WIN_W - 2 * BORDER_PAD, WIN_H - 2 * BORDER_PAD
+    border_canvas = tk.Canvas(window, bg=COLORS["bgd"], highlightthickness=0)
+    border_canvas.place(x=0, y=0, relwidth=1, relheight=1)
+    card_img = make_round_rect_image(card_w, card_h, CARD_RADIUS, COLORS["bgc"])
+    border_canvas.img = card_img  # keep a reference so it isn't garbage-collected
+    border_canvas.create_image(BORDER_PAD, BORDER_PAD, anchor="nw", image=card_img)
+    tk.Misc.lower(border_canvas)
+
+    ############################# TAB COLUMN #############################
+    # Tab buttons stack from the top; the column is tall enough that two or
+    # more future tabs can be appended without any layout changes.
+    tab_column = tk.Frame(window, bg=COLORS["bgc"])
+    tab_column.place(x=PAD + BORDER_PAD, y=PAD + BORDER_PAD)
+
+    ############################## EDITOR ##############################
+    editor_frame = tk.Frame(window, bg=COLORS["bgc"])
+    editor_frame.place(x=140 + PAD, y=PAD + BORDER_PAD,
+                       width=WIN_W - (140 + 2 * PAD + BORDER_PAD),
+                       height=WIN_H - (2 * PAD + 2 * BORDER_PAD + 48))
+
+    scrollbar = tk.Scrollbar(editor_frame)
+    scrollbar.pack(side="right", fill="y")
+
+    text_box = tk.Text(editor_frame, wrap="none",
+                       bg=COLORS["bgc"], fg=COLORS["fgc"],
+                       insertbackground=COLORS["fgc"],
+                       highlightthickness=1,
+                       highlightbackground=COLORS["fgcd"],
+                       font=("Menlo", 11),   # monospace suits config files
+                       yscrollcommand=scrollbar.set)
+    text_box.pack(side="left", fill="both", expand=True)
+    scrollbar.config(command=text_box.yview)
+
+    # Tracks which settings file the text box is currently showing.
+    current_file = tk.StringVar(value=TABS["General"])
+
+    def load_tab(filename):
+        """Show `filename` from the setup folder in the text box."""
+        current_file.set(filename)
+        text_box.delete("1.0", "end")
+        try:
+            with open(os.path.join(SETUP_DIR, filename), encoding="utf-8") as f:
+                text_box.insert("1.0", f.read())
+        except FileNotFoundError:
+            popup(f"Could not find {filename} in the setup folder.",
+                  title="File Not Found")
+
+    def save_current():
+        """Write the text box contents back to the file being displayed."""
+        # Text widgets append a trailing newline; "end-1c" trims it.
+        content = text_box.get("1.0", "end-1c")
+        with open(os.path.join(SETUP_DIR, current_file.get()), "w",
+                  encoding="utf-8") as f:
+            f.write(content)
+        popup(f"Saved {current_file.get()}.", title="Settings Saved")
+
+    # Rounded buttons stand in as tabs for now.
+    for name, filename in TABS.items():
+        make_button(tab_column, 110, 36, CORNER_RADIUS, name,
+                    lambda f=filename: load_tab(f),
+                    font_size=10).pack(pady=(0, GAP))
+
+    ############################ SAVE BUTTON ############################
+    save_button = make_button(window, 110, 36, CORNER_RADIUS,
+                              "Save", save_current, font_size=10)
+    save_button.place(relx=1.0, rely=1.0,
+                      x=-(PAD + BORDER_PAD), y=-(PAD + BORDER_PAD),
+                      anchor="se")
+
+    load_tab(TABS["General"])  # open on the General tab
+    window.mainloop()
+
+
 def main():
 
     WIN_W, WIN_H = 500, 300   # Main window dimensions
@@ -538,8 +632,12 @@ def main():
 
     ########################### SETTINGS BUTTON ###########################    
     set_w, set_h = btn_w // 2, btn_h // 2
+    def open_settings():
+        window.destroy()
+        options_pane()
+
     settings_button = make_button(window, set_w, set_h, CORNER_RADIUS // 2,
-                                  "Settings", lambda: None, font_size=8)
+                                  "Settings", open_settings, font_size=8)
     settings_button.place(relx=1, rely=0.0, x=-PAD, y=PAD, anchor="ne")
 
     window.mainloop()
