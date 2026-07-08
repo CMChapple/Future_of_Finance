@@ -14,3 +14,4 @@ __pycache__/
 scratch/*
 *.pdf
 Claude PDF Sample/
+*.xlsx

@@ -18,20 +18,18 @@ if __name__ == "__main__":
 # External imports
 import pandas as pd
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, date, timedelta
+from datetime import datetime, timedelta
 from currency_converter import CurrencyConverter, RateNotFoundError
 # Local imports
 from API_Clients.ClaudeClient import ask
+from Reports.ExcelCreator import write_df
 from Reports.PDF_Creator import buildPDF
 from Styles import COLORS, currency, percentage
-import QueryHandler as q
 from Alias import alias
-
-# Toggles whether to call the Anthropic API (time-consuming) or run with previously generated output for testing purposes
-toggleAI = False
+import QueryHandler as q
 
 
-def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsidiary:str, native_currency=None, convert=True):
+def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsidiary:str, native_currency=None, convert=True, toggle_ai=False, save_data=True):
     """
     Makes SQL Calls to gather information and prepares 
     it for pdf display, then calls Anthropic to make insights.
@@ -100,15 +98,22 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
         :rtype: tuple
         """
 
+        kwargs = {"end_date":as_of, "subsidiary_id":subsidiary_id[0]}
+
         # All queries are executed simultaneously to reduce impact of the overhead time cost of API calls
         with ThreadPoolExecutor(max_workers=4) as ex:
             f_summary   = ex.submit(q.getCategories,
-                                    ["Current Assets", "Fixed Assets", 
+                                    categories=["Current Assets", "Fixed Assets", 
                                      "Other Assets", "Current Liabilities", 
                                      "Long-Term Liabilities"],
-                                    as_of, subsidiary_id)
-            f_netincome = ex.submit(q.getNetIncome, as_of, subsidiary_id, fyDate)
-            f_retained  = ex.submit(q.getRetainedEarnings, as_of, subsidiary_id, fyDate)
+                                    **kwargs)
+            
+            f_netincome = ex.submit(q.getCategories, categories=["Net Income"], 
+                                    start_date=fyDate, group_by="ap.enddate", **kwargs)
+            
+            f_retained  = ex.submit(q.getCategories, categories=["Retained Earnings"], 
+                                    start_date=fyDate, group_by="ap.enddate",**kwargs)
+            
             f_cats      = ex.submit(q.getSignificantAccounts, as_of, fyDate, subsidiary_id, 3)
 
         # Compiles the results of the queries into their respective lists
@@ -155,7 +160,7 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
                         df.iloc[5:], totals.iloc[2:3]]).reset_index(drop=True)
          # Sets index making it easier to parse, does not drop category column as it is needed
         df = df.set_index(df["category"])
-
+        df.to_excel("transaction_verification.xlsx", index=False, sheet_name="Transactions")
         return df
     
     #TODO needs more comments (and methods below)
@@ -192,7 +197,6 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
     
 
         df = pd.DataFrame(data=rows)
-        print(df)
         df = df.iloc[:,[0,2,3,1]]
         return df
     
@@ -246,6 +250,9 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
     position_summary = buildSummaryDF()
     significant_accounts = buildSignificanceDF()
 
+    print(position_summary)
+    print(significant_accounts)
+
     current_assets       = position_summary.loc["Current Assets", "amount"]
     current_liabilities  = position_summary.loc["Current Liabilities", "amount"]
     total_assets         = position_summary.loc["Total Assets", "amount"]
@@ -283,8 +290,24 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
         ]
     ]
 
-    if toggleAI:
-        story[1][1] += ["Insights", [[[getClaudeQuote()]]]]
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        if toggle_ai:
+            claude = ex.submit(getClaudeQuote)
+        if save_data:
+            categories = ex.submit(q.getCategories, categories=["Current Assets", "Fixed Assets", 
+                                     "Other Assets", "Current Liabilities", 
+                                     "Long-Term Liabilities"], end_date=as_of,
+                                    subsidiary_id=subsidiary_id[0], group_by=None,)
+            income = ex.submit(q.getCategories, categories=["Net Income"], end_date=as_of,
+                                    start_date=fyDate, subsidiary_id=subsidiary_id[0], group_by=None,)
+            earnings = ex.submit(q.getCategories, categories=["Retained Earnings"], end_date=as_of,
+                                    start_date=fyDate, subsidiary_id=subsidiary_id[0], group_by=None,)
+
+    if toggle_ai:
+        story[1][1] += ["Insights", [[[claude.result()]]]]
+    if save_data:
+        df = pd.DataFrame(data=categories.result() + income.result() + earnings.result())
+        write_df(df, ["category", "accountsearchdisplayname"], sheet="Position Summary", path=directory+"/HealthCheck.xlsx")
 
     buildPDF(story, path=f"{directory}HealthCheck.pdf")
 
@@ -299,8 +322,8 @@ if __name__ == "__main__":
     
 
     main(as_of=          ["30", as_of[1], as_of[2]], 
-         display_currency=  "GBP ($)" , 
+         display_currency=  "GBP ()" , 
          fiscal_year=            [alias["fiscal_day"], alias["fiscal_month"], fiscal_year], 
-         directory=     "", 
+         directory=     ".", 
          subsidiary=    "Consolidated",
          native_currency= "GBP")

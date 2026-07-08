@@ -28,26 +28,42 @@ def operatingActivities(start_date, end_date, subsidiaries):
     index = []
 
     opAc = DataFrame()
-    def buildColumn(subsidiary):
-        data = q.cashflow1b(start_date, end_date, subsidiaries[subsidiary][0])
-        net = q.getNetIncome(end_date, subsidiaries[subsidiary], start_date)
-        net = DataFrame(net)
-        net["amount"] = to_numeric(net["amount"])
-        net = DataFrame({"amount":net["amount"].sum()}, index=["Net Income"])
+    def buildColumn(subsidiary:str):
+        """
+        Pulls operating activity and net income data, then creates a one column Data Frame. Meant to be used to break down DataFrame construction by subsidiary, then concatonated together.
+
+        :param subsidiary: the ID of the desired subsidiary, used as a key for the subsidiaries dictionary
+        :type subsidiary: string
+        :returns: A one column DataFrame for the specified subsidiary
+        :rtype: DataFrame
+        """
+
+        # Pulls Operating Activity data for the subsidiary
+        data = q.operatingActivities(start=start_date, end=end_date, subsidiary=subsidiaries[subsidiary][0])
+        # Pulls Net Income for the subsidiary
+        net = q.getNetIncome(fiscal_year=start_date, start_date=end_date, subsidiary_id=subsidiaries[subsidiary])
+        net = DataFrame(net)                          # Transforms data into a DF
+        net["amount"] = to_numeric(net["amount"])     # Transforms amount column into numerical values for calculations
+        net = DataFrame({"amount":net["amount"].sum()}, index=["Net Income"]) # Sums all Net Income activity
 
         df = DataFrame(data=data)
 
         df.set_index("account", drop=True, inplace=True) 
         df["amount"] = to_numeric(df["amount"])
 
-        df = concat([df, DataFrame({"amount":df.loc["Tax on Purchases"]["amount"] + df.loc["Tax on Sales"]["amount"]}, index=["Sales Tax Payable"])])
+        df = concat([df, 
+                     DataFrame({"amount":
+                                df.loc["Tax on Purchases"]["amount"] + df.loc["Tax on Sales"]["amount"]}, 
+                                index=["Sales Tax Payable"])])
 
         df.drop("Tax on Purchases", axis=0, inplace=True)
         df.drop("Tax on Sales", axis=0, inplace=True)
 
         df = concat([df, DataFrame({"amount":df["amount"].sum()}, index=["Total Adjustments"])])
 
-        df = df.reindex(["Accounts Receivable", "Pledges Receivable", "Grants Receivable", "Inventory Asset", "Prepaid Expenses", "Accounts Payable", "Sales Tax Payable", "Total Adjustments"], fill_value=nan)
+        df = df.reindex(["Accounts Receivable", "Pledges Receivable", "Grants Receivable", 
+                         "Inventory Asset", "Prepaid Expenses", "Accounts Payable", 
+                         "Sales Tax Payable", "Total Adjustments"], fill_value=nan)
 
         total_operating = sum([net["amount"], df.loc["Total Adjustments"]])
         df = concat([DataFrame({"amount":net["amount"]}, index=["Net Income"]), df, 

@@ -9,3 +9,15 @@ with open(ALIAS_PATH, "r", encoding="utf-8") as f:
     for line in f:
         name, identity = line.rstrip("\n").split("=", 1)
         alias[name] = identity
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+ALIAS_PATH = os.path.join(os.path.dirname(SCRIPT_DIR), "setup", "generalSettings.txt")
+settings = {}
+
+with open(ALIAS_PATH, "r", encoding="utf-8") as f:
+    for line in f:
+        if line[0] != "#":
+            name, identity = line.rstrip("\n").split("=", 1)
+            settings[name] = identity
+        else:
+            continue

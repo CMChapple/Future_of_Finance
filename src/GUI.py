@@ -327,8 +327,7 @@ def health_check_window():
     currency_dropdown.set("Select")
     currency_dropdown.pack(side="left", padx=(0, GAP))
 
-    # --- Row 6: currency mode (two mutually-exclusive radios) ---
-    # Both radios share currency_mode_var, so selecting one clears the other.
+    # --- Row 6: currency mode  ---
     currency_mode_var = tk.StringVar(value="cosmetic")
     currency_mode_field = tk.Frame(form, bg=COLORS["bgc"])
     currency_mode_field.grid(row=6, column=1, sticky="w", pady=GAP // 2)
@@ -344,8 +343,23 @@ def health_check_window():
                        activeforeground=COLORS["fgc"],
                        font=(BASE_FONT, 12)).pack(side="left", padx=(0, GAP))
 
+    # --- Row 7: output options ---
+    save_data_var = tk.BooleanVar()
+    ai_insights_var = tk.BooleanVar()
+    output_options_field = tk.Frame(form, bg=COLORS["bgc"])
+    output_options_field.grid(row=7, column=1, sticky="w", pady=GAP // 2)
+
+    for text, variable in (("Save Data to .xlsx", save_data_var),
+                           ("AI Insights", ai_insights_var)):
+        tk.Checkbutton(output_options_field, text=text, variable=variable,
+                       bg=COLORS["bgc"], fg=COLORS["fgc"],
+                       selectcolor=COLORS["bgc"],
+                       activebackground=COLORS["bgc"],
+                       activeforeground=COLORS["fgc"],
+                       font=(BASE_FONT, 12)).pack(side="left", padx=(0, GAP))
+
     ############################ ENTER BUTTON ############################
-    # Days per month; February is 29 (we assume every year is a leap year).
+    # Days per month; February is 29
     DAYS_IN_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
 
     def validate_date(day, month, year, label):
@@ -409,7 +423,9 @@ def health_check_window():
             dir_var.get()+"/",
             subsidiary_dropdown.get(),
             native_currency=native_currency_dropdown.get(),
-            convert=convert
+            convert=convert,
+            toggle_ai=ai_insights_var.get(),
+            save_data=save_data_var.get()
         )
         # Popup is shown while the window still exists (it acts as the parent),
         # then we tear down this window and reopen the main screen.
@@ -643,5 +659,5 @@ def main():
     window.mainloop()
 
 
-if __name__ == "__main__":
-    main()
+
+main()

@@ -1,1 +1,4 @@
-native_currency="GBP (\u00A3)"
+### The accounts native currency
+native_currency="GBP"
+### Fiscal year start date (DD/MM)
+fiscal_year_start="1/1"

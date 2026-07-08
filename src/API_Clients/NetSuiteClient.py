@@ -90,7 +90,11 @@ def query(prompt: str, *,
             result += query(**kwargs)
 
     except Exception as exc: # If the code does fail then print the exception, prompt, and output for debug
-        print(f"NetSuite query failed: {exc}", prompt, output, sep="\n\n")
+        print(f"NetSuite query failed: {exc}") 
+        print_lines = prompt.split("\n")
+        for row in range(len(print_lines)):
+            print(row, print_lines[row])
+        print(output, sep="\n\n")
         raise BadOutputException()
 
     return result
