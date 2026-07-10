@@ -76,6 +76,7 @@ def buildTable(dataframe: DataFrame):
     tableStyle = tableOrigin[:]
     tableData = []
     subtotalRows = []
+    totalRows = []
 
     tableData.append(dataframe.columns.values.tolist())
     for i in range(len(tableData[0])):
@@ -84,11 +85,17 @@ def buildTable(dataframe: DataFrame):
         tableData.append(row.tolist())
         if str(row["category"]).startswith("Total"):
             subtotalRows.append(len(tableData) - 1)
+        if str(row["category"]).startswith("TOTAL"):
+            totalRows.append(len(tableData) - 1)
     # Set each subtotal row apart: bold, with the header palette inverted.
     for r in subtotalRows:
         tableStyle.append(("FONTNAME",   (0, r), (-1, r), "Helvetica-Bold"))
         tableStyle.append(("BACKGROUND", (0, r), (-1, r), COLORS["fgc"]))
         tableStyle.append(("TEXTCOLOR",  (0, r), (-1, r), COLORS["bgc"]))
+    for r in totalRows:
+        tableStyle.append(("FONTNAME",   (0, r), (-1, r), "Helvetica-Bold"))
+        tableStyle.append(("BACKGROUND", (0, r), (-1, r), COLORS["bgc"]))
+        tableStyle.append(("TEXTCOLOR",  (0, r), (-1, r), COLORS["fgc"]))
     frameWidth = PAGE_WIDTH - (8 * margins[0])
     numCol = len(tableData[0])
     if numCol <= 3:

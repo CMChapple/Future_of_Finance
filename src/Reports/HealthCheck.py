@@ -1,10 +1,10 @@
 """
-@author: Christopher Chapple
-@credits: Christopher Chapple, Serhii Tymoshenko
-@version 0.26.7.3
-@maintainer: Christopher Chapple
-@email: christopher@cloudoingood.com
-@status Development
+:author: Christopher Chapple
+:credits: Christopher Chapple, Serhii Tymoshenko
+:version: 0.26.7.9
+:maintainer: Christopher Chapple
+:email: christopher@cloudoingood.com
+:status: Development
 
 The Future of Finance — Health Check.
 
@@ -18,8 +18,7 @@ if __name__ == "__main__":
 # External imports
 import pandas as pd
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
-from currency_converter import CurrencyConverter, RateNotFoundError
+import time
 # Local imports
 from API_Clients.ClaudeClient import ask
 from Reports.ExcelCreator import write_df
@@ -27,6 +26,7 @@ from Reports.PDF_Creator import buildPDF
 from Styles import COLORS, currency, percentage
 from Alias import alias
 import QueryHandler as q
+from Currency import convert_dataframe, convert_currency
 
 
 def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsidiary:str, native_currency=None, convert=True, toggle_ai=False, save_data=True):
@@ -55,8 +55,6 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
 
     :param subsidiary: The targeted subsidiary of the report
     """
-
-    c = CurrencyConverter()                             # Converter object to handle calculations
     symbol = display_currency[3:].strip(" ()")          # Character(s) that represent the chosen currency
     as_of = f"{as_of[0]}/{as_of[1]}/{as_of[2]}"         # The requested report date
     fyDate = f"{fiscal_year[0]}/{fiscal_year[1]}/{fiscal_year[2]}"  # The day the fiscal year starts
@@ -66,26 +64,6 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
         convert = False                                 # Disable conversion to avoid unnecessary rounding errors
 
     subsidiary_id = q.getSubsidiary([subsidiary])[subsidiary]
-
-    def convertCurrency(amount:float, date:str):
-        """ Converts a currency between display_currency and native_currency, using currency_converter to get the  European Central Bank's conversion rate for the given date. If date does not have a conversion (such as the case where a transaction from the current period is called) the next date within a month will be called. Should this fail it will raise a RateNotFoundError from the currency_converter library.
-        
-        :param amount: The monetary amount to be converted
-        :type amount: float
-        :param date: The date of the conversion. Must be passed as a string of format "dd/mm/yyyy" and may be within 31 days of the closest logged exchange rate. 
-        :type date: str
-        :rtype: float
-        """
-        convert_date = datetime.strptime(date, "%d/%m/%Y").date()
-        iteration = 0
-        while iteration < 31: # Gets the closest day within a month
-            try:
-                # Gets the exchanged amount rounded to the nearest cent
-                return float(f"{c.convert(amount, native_currency[:3], display_currency[:3], convert_date):.2f}")
-            except(RateNotFoundError): #RateNotFoundError raised when date is not valid, catch and find working date
-                iteration = iteration + 1
-                convert_date = convert_date - timedelta(days=1)
-        raise RateNotFoundError     # Throws caught exception should it be unfixable
 
     def callQueries():
         """
@@ -98,7 +76,7 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
         :rtype: tuple
         """
 
-        kwargs = {"end_date":as_of, "subsidiary_id":subsidiary_id[0]}
+        kwargs = {"end_date":as_of, "subsidiary_id":subsidiary_id}
 
         # All queries are executed simultaneously to reduce impact of the overhead time cost of API calls
         with ThreadPoolExecutor(max_workers=4) as ex:
@@ -114,7 +92,7 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
             f_retained  = ex.submit(q.getCategories, categories=["Retained Earnings"], 
                                     start_date=fyDate, group_by="ap.enddate",**kwargs)
             
-            f_cats      = ex.submit(q.getSignificantAccounts, as_of, fyDate, subsidiary_id, 3)
+            f_cats      = ex.submit(q.getSignificantAccounts, as_of, fyDate, subsidiary_id, 10)
 
         # Compiles the results of the queries into their respective lists
         summary =  f_summary.result()    # The position summary without the net or retained income
@@ -138,8 +116,7 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
 
             
         if convert:                                 # Only executes if the user has requested a conversion
-            for row in range(len(df["amount"])):    # Iterates through the df rows and converts each amount
-                df.loc[row, "amount"] = convertCurrency(amount=df.loc[row, "amount"], date=df.loc[row, "period"])
+            df = convert_dataframe(df, native_currency, display_currency)
 
         # Sums amounts by categories, eliminating periods
         df = df.groupby("category", as_index=False).agg(amount=("amount", 'sum'))
@@ -160,55 +137,61 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
                         df.iloc[5:], totals.iloc[2:3]]).reset_index(drop=True)
          # Sets index making it easier to parse, does not drop category column as it is needed
         df = df.set_index(df["category"])
-        df.to_excel("transaction_verification.xlsx", index=False, sheet_name="Transactions")
+       
         return df
     
     #TODO needs more comments (and methods below)
     def buildSignificanceDF(threshold=0.2):
-        """ Builds a DataFrame containing significant accounts, defined by consisting of <threshold>% of their respective category. The query grabs the top 3 (TODO fix) and then the method computes their respective percentage, and formats the amount.
+        """ Builds a DataFrame containing significant accounts, defined by consisting of <threshold>% of their respective category. Receives the top N accounts from query handler then computes their respective percentage, and formats the amount, truncating any account that does not score above the threshold value.
+
+        :param threshold: The percentage amount (in decimal) of how large the account must be with respect to its category to be inlcuded as a significant account. Defaults to 20% (0.2).
 
         :rtype: DataFrame
-        :returns: Consists of columns "account", "category", "percentage", and "amount".
+        :returns: Consists of columns "account" (as 'account_name' in alias), "category" (from the position summary categories), "percentage" (as xx.xx%), and "amount" (as $xxx,xxx.xx).
         """
 
-        rows = []                           # An empty list to be filled with the DF's rows
-        item = 0 
-        while item < len(accounts): #TODO Moving away from undescriptive 'i' iterator, but find better word than 'item'
+        account = 0         # The itterator variable
+        while account < len(accounts): 
             
-            category = accounts[item]["category"]
+            category = accounts[account]["category"]
+            amount = float(accounts[account]["amount"])
+            if convert:
+                    amount = convert_currency(amount, as_of, native_currency, display_currency)
 
-            try:
-                amount = float(accounts[item]["amount"])
-                if convert:
-                    amount = convertCurrency(amount, as_of)
+            if position_summary.loc[category, "amount"]:
                 # ratio now uses converted numerator vs converted denominator
-                accounts[item]["percentage"] = float(amount) / float(position_summary.loc[category, "amount"])
-            except(ZeroDivisionError): # If the category balances to 0, protect against division error
-                accounts[item]["percentage"] = 0
+                accounts[account]["percentage"] = float(amount) / float(position_summary.loc[category, "amount"])
+            else:
+                accounts[account]["percentage"] = 0
 
-            if accounts[item]["percentage"] < threshold:
-                accounts.pop(item)
+            # If the account fails to meet the threshold then remove it from the list
+            if accounts[account]["percentage"] < threshold:
+                accounts.pop(account)
                 continue
             
-            accounts[item]["percentage"] = percentage(accounts[item]["percentage"])
-            accounts[item]["amount"] = currency(amount, symbol)
-            item += 1
-        rows += accounts
+            # Format percentage and amount using Styles.py methods
+            accounts[account]["percentage"] = percentage(accounts[account]["percentage"])
+            accounts[account]["amount"] = currency(amount, symbol)
+            # Next itteration
+            account += 1
     
-
-        df = pd.DataFrame(data=rows)
+        # Creates a dataframe and reorders the columns for better appearance
+        df = pd.DataFrame(data=accounts)
         df = df.iloc[:,[0,2,3,1]]
         return df
     
     def isBalanced():
+        """
+        Reports if the balance sheet makes mathmatical sense. A tell if there are numbers missing from the report
+        """
         balanced = currencyTotalAssets == currency(total_liabilities + total_equity, symbol)
         if balanced:
-            balance_script = f"""Your <b>Assets</b> ({currencyTotalAssets}) are equal to your <b>Liabilities</b> ({curLia}) plus your <b>Equity</b> ({curEqu}).""" 
-            balance_text = "<b>Your books are balanced.</b>"
+            balance_script = f"Your <b>Assets</b> ({currencyTotalAssets}) are equal to your <b>Liabilities</b> ({curLia}) plus your <b>Equity</b> ({curEqu})."
+            balance_text = "<b>The report balanced.</b>"
             verdict_color = "#009130"
         else:
-            balance_script = f"""Your <b>Assets</b> ({currencyTotalAssets}) are <b>not equal</b> to your <b>Liabilities</b> ({curLia}) plus your <b>Equity</b> ({curEqu}) which is {currency(total_liabilities + total_equity, symbol)}."""
-            balance_text = "<b>Your books are not balanced.</b>"
+            balance_script = f"Your <b>Assets</b> ({currencyTotalAssets}) are <b>not equal</b> to your <b>Liabilities</b> ({curLia}) plus your <b>Equity</b> ({curEqu}) by {currency(currencyTotalAssets - (total_liabilities + total_equity, symbol))}."
+            balance_text = "<b>The report is imbalanced.</b>"
             verdict_color = "#D10000"
 
         ratio = current_assets / current_liabilities
@@ -216,7 +199,6 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
         return balance_script, balance_text, verdict_color, ratio
 
     def getClaudeQuote():
-        quote = ""
         system = """
             You are a financial analyst writing the insights section of a health-check report for a non-profit organization. The reader is a board member or director who is not a financial expert.
             Rules:
@@ -241,7 +223,6 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
             <assets_to_liabilities_ratio>
             {ratio}
             </assets_to_liabilities_ratio>"""
-        print("Generating Quote...\n")
         quote = str(ask(prompt, system=system, max_tokens=1000))
         return quote
 
@@ -253,11 +234,11 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
     print(position_summary)
     print(significant_accounts)
 
-    current_assets       = position_summary.loc["Current Assets", "amount"]
-    current_liabilities  = position_summary.loc["Current Liabilities", "amount"]
-    total_assets         = position_summary.loc["Total Assets", "amount"]
-    total_liabilities    = position_summary.loc["Total Liabilities", "amount"]
-    total_equity         = position_summary.loc["Total Equity", "amount"]
+    current_assets       = float(position_summary.loc["Current Assets", "amount"])
+    current_liabilities  = float(position_summary.loc["Current Liabilities", "amount"])
+    total_assets         = float(position_summary.loc["Total Assets", "amount"])
+    total_liabilities    = float(position_summary.loc["Total Liabilities", "amount"])
+    total_equity         = float(position_summary.loc["Total Equity", "amount"])
 
     currencyTotalAssets  = currency(total_assets, symbol)
     curLia               = currency(total_liabilities, symbol)
@@ -289,7 +270,7 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
             ]
         ]
     ]
-
+    
     with ThreadPoolExecutor(max_workers=4) as ex:
         if toggle_ai:
             claude = ex.submit(getClaudeQuote)
@@ -297,11 +278,11 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
             categories = ex.submit(q.getCategories, categories=["Current Assets", "Fixed Assets", 
                                      "Other Assets", "Current Liabilities", 
                                      "Long-Term Liabilities"], end_date=as_of,
-                                    subsidiary_id=subsidiary_id[0], group_by=None,)
+                                    subsidiary_id=subsidiary_id, group_by=None,)
             income = ex.submit(q.getCategories, categories=["Net Income"], end_date=as_of,
-                                    start_date=fyDate, subsidiary_id=subsidiary_id[0], group_by=None,)
+                                    start_date=fyDate, subsidiary_id=subsidiary_id, group_by=None,)
             earnings = ex.submit(q.getCategories, categories=["Retained Earnings"], end_date=as_of,
-                                    start_date=fyDate, subsidiary_id=subsidiary_id[0], group_by=None,)
+                                    start_date=fyDate, subsidiary_id=subsidiary_id, group_by=None,)
 
     if toggle_ai:
         story[1][1] += ["Insights", [[[claude.result()]]]]
@@ -312,6 +293,7 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
     buildPDF(story, path=f"{directory}HealthCheck.pdf")
 
 if __name__ == "__main__":
+
     test_date = "30-6-2026"
     as_of = test_date.split("-")
 

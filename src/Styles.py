@@ -13,6 +13,19 @@ COLORS = {
     "grey": "#e2e2e2",
 }
 
+text_colors = {
+    'RED'     : '\033[31m',
+    'GREEN'   : '\033[32m',
+    'YELLOW'  : '\033[33m',
+    'BLUE'    : '\033[34m',
+    'MAGENTA' : '\033[35m',
+    'CYAN'    : '\033[36m',
+    'WHITE'   : '\033[37m',
+    'RESET' : '\033[39m',
+}
+
+months = ["err", "January", "February", "March", "April", "June", "July", "August", "September", "October", "November", "December"]
+
 BASE_FONT = "Proxima Nova"   # Default font family used throughout the UI
 
 def currency(amount, currency:str, accuracy=2):
@@ -32,3 +45,6 @@ def currency(amount, currency:str, accuracy=2):
     
 def percentage(probability:float):
     return f"{probability*100:.2f}%"
+
+def red_print(text, color=text_colors['RED']):
+    print(color, text, text_colors['RESET'])

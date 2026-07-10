@@ -1,10 +1,10 @@
 """
-@author: Christopher Chapple
-@credits: Christopher Chapple, Serhii Tymoshenko
-@version 0.26.7.3
-@maintainer: Christopher Chapple
-@email: christopher@cloudoingood.com
-@status Development
+:author: Christopher Chapple
+:credits: Christopher Chapple, Serhii Tymoshenko
+:version: 0.26.7.9
+:maintainer: Christopher Chapple
+:email: christopher@cloudoingood.com
+:status: Development
 
 The Future of Finance — NetSuiteClient
 
@@ -41,7 +41,7 @@ def query(prompt: str, *,
           auth:OAuth1 =netsuite_authorization, target:str="items", 
           hasLinks:bool=False, limit=1000, page=0, getAll=True):
     """
-    A query interface for the NetSuite API.
+    A query interface for the NetSuite API. Beware of high overhead cost of queries, it is best to leave multiple calls to threads. Size of query has little impact on performance for `n <= 1000`, then max limit takes effect and the overhead is triggered multiple times via recursion.
 
     :param prompt: An SQL query passed via String. Multiple line strings are supported. Indentation does not impact performance in any way
     
@@ -56,6 +56,9 @@ def query(prompt: str, *,
     :param page: The offset divided by the limit, allows to view a set of items
 
     :param getAll: When True, ignore limit and collect all results by recursively scanning each page
+
+    :returns: Query output in the form of a list of dictionaries. Single item queries (i.e. query("SELECT COUNT(*) FROM account)) should be handled as query(*)[0].
+    :rtype: list[dict]
 
     :raises: BadOutputException: when json output is an error message, caused by a faulty query
     """
@@ -92,7 +95,7 @@ def query(prompt: str, *,
     except Exception as exc: # If the code does fail then print the exception, prompt, and output for debug
         print(f"NetSuite query failed: {exc}") 
         print_lines = prompt.split("\n")
-        for row in range(len(print_lines)):
+        for row in range(0,len(print_lines)):
             print(row, print_lines[row])
         print(output, sep="\n\n")
         raise BadOutputException()
