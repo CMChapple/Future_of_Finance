@@ -83,10 +83,11 @@ def buildTable(dataframe: DataFrame):
         tableData[0][i] = tableData[0][i].title()
     for _, row in dataframe.iterrows():
         tableData.append(row.tolist())
-        if str(row["category"]).startswith("Total"):
-            subtotalRows.append(len(tableData) - 1)
-        if str(row["category"]).startswith("TOTAL"):
-            totalRows.append(len(tableData) - 1)
+        if "category" in list(row.index):
+            if str(row["category"]).startswith("Total"):
+                subtotalRows.append(len(tableData) - 1)
+            if str(row["category"]).startswith("TOTAL"):
+                totalRows.append(len(tableData) - 1)
     # Set each subtotal row apart: bold, with the header palette inverted.
     for r in subtotalRows:
         tableStyle.append(("FONTNAME",   (0, r), (-1, r), "Helvetica-Bold"))

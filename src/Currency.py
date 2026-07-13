@@ -4,8 +4,9 @@
 
 from currency_converter import CurrencyConverter, RateNotFoundError
 from datetime import datetime, timedelta
-from pandas import NA
 from Styles import red_print
+from numpy import nan
+import re
 
 
 c = CurrencyConverter()
@@ -41,9 +42,12 @@ def currency(amount:float, currency:str, accuracy=2):
     """Takes a float and a currency and returns the float in
     $x,xxx.xx or ($x,xxx.xx) format ($ being an example symbol)
     """
-    if amount == NA:
-        return NA
-    elif amount >= 0:
+    if amount == nan:
+        return nan
+    else:
+        amount = float(amount)
+    
+    if amount >= 0:
         amount = float(amount)
         return f"{currency}{amount:,.2f}"
     elif amount < 0:
@@ -52,3 +56,12 @@ def currency(amount:float, currency:str, accuracy=2):
     else:
         return amount
     
+def uncurrency(amount, currency):
+    if amount != "-" and amount != nan:
+        amount = str(amount)
+        sign = -1 if "(" in amount else 1
+        amount = re.sub(r"[^0-9.]", "", amount)
+        amount = float(amount) * sign
+    else:
+        amount = nan
+    return amount

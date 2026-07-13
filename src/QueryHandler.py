@@ -60,8 +60,8 @@ def querifyVar(start_date:str=None, end_date:str=None, subsidiary_id:str=None):
 
 def search_builder(start_date:str=None, end_date:str=None, subsidiary_id:str=None):
 
-    end_date = f"AND {alias["transaction_date"]} <= TO_DATE('{end_date}','DD/MM/YYYY')" if start_date else ""
-    start_date = f"AND {alias["transaction_date"]} >= TO_DATE('{start_date}','DD/MM/YYYY')" if end_date else ""
+    end_date = f"AND {alias["transaction_date"]} <= TO_DATE('{end_date}','DD/MM/YYYY')" if end_date else ""
+    start_date = f"AND {alias["transaction_date"]} >= TO_DATE('{start_date}','DD/MM/YYYY')" if start_date else ""
     subsidiary_search = f"AND tl.{alias['transaction_line_subsidiary']} = '{subsidiary_id}'" if subsidiary_id and subsidiary_id != "" else ""
 
     search = f"""tal.{alias["accounting_line_posting"]} = 'T'
@@ -339,7 +339,7 @@ def investingActivities(start_date, end_date, subsidiary_id):
 
     prompt = f"""        SELECT 
             a.{alias['account_desc']} AS 'account',
-            SUM(tal.{alias['accounting_line_amount']}) AS amount,
+            -1 * SUM(tal.{alias['accounting_line_amount']}) AS amount,
             ap.{alias['period_enddate']} AS period,
             a.{alias['account_type']} AS type
         {joinTable(['a', 't', 'tl', 'ap'])}
@@ -348,5 +348,57 @@ def investingActivities(start_date, end_date, subsidiary_id):
         GROUP BY ap.{alias["period_enddate"]}, a.{alias['account_desc']}, a.{alias['account_type']}"""
     return query(prompt=prompt)
 
-if __name__ == "main":
-    ""
+def financialActivities(start_date, end_date, subsidiary_id):
+
+    search = search_builder(start_date, end_date, subsidiary_id)
+
+    prompt = f"""
+        WITH query AS (
+            SELECT
+                CASE
+                    WHEN a.accttype in ('LongTermLiab') 
+                        THEN 'Long-Term Liabilities'
+                    WHEN a.sspecacct in ('OpeningBalEquity') 
+                        THEN 'Opening Balance / Equity'
+                    WHEN a.accttype in ('Equity')
+                        AND COALESCE(a.sspecacct, '') NOT IN ('OpeningBalEquity', 'RetEarnings')
+                        THEN 'Other Equity'
+                END AS account,
+                tal.amount as amount,
+                ap.enddate as period
+            {joinTable(['a', 't', 'tl', 'ap'])}
+            WHERE {search})
+        SELECT
+            account,
+            SUM(amount) amount,
+            period
+        FROM query
+        WHERE account IS NOT NULL
+        GROUP BY account, period
+        ORDER BY account, period DESC
+        """
+    return query(prompt)
+
+def get_cash(start_date, end_date, subsidiary_id):
+
+    search = search_builder(end_date=end_date, subsidiary_id=subsidiary_id)
+    start_date, end_date, subsidiary_id = querifyVar(start_date, end_date, subsidiary_id)
+
+    prompt=f"""        SELECT
+            SUM(CASE WHEN ap.enddate <  {start_date}
+                    THEN tal.amount ELSE 0 END) 
+                    AS opening_cash,
+            SUM(CASE WHEN ap.enddate <= {end_date}
+                    THEN tal.amount ELSE 0 END)
+                    AS closing_cash,
+            SUM(CASE WHEN ap.enddate >= TO_DATE('1/1/2026','DD/MM/YYYY')
+                    AND ap.enddate <= TO_DATE('30/6/2026','DD/MM/YYYY')
+                    THEN tal.amount ELSE 0 END)                       AS net_change
+        {joinTable(['a', 't', 'tl', 'ap'])}
+        WHERE {search}
+        AND a.accttype = 'Bank'
+    """
+    return query(prompt)
+
+if __name__ == "__main__":
+    print("OUT:", get_cash("01/01/2026", "30/06/2026", ""))
