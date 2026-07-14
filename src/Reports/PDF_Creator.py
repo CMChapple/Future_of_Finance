@@ -152,6 +152,16 @@ def buildStory(inputStory: list, story: list =None, layer=0):
     return story
 
 
+def view_story(story, layer = 0):
+    for item in story:
+        if type(item) == list:
+            view_story(item, layer + 1)
+        elif type(item) == str:
+            print(layer, ("   " * layer) + item[:10] + "...")
+        elif type(item) == DataFrame:
+            print(layer, ("   " * layer) + item.to_string(index=False)[:10] + "...")
+
+
 def buildPDF(story, path):
 
     doc = SimpleDocTemplate(path, pagesize=A4, topMargin=30)

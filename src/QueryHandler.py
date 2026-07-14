@@ -71,6 +71,9 @@ def search_builder(start_date:str=None, end_date:str=None, subsidiary_id:str=Non
         """
     return search
 
+# def subsidiary_grouping(subsidiaries):
+#     grouping = "CASE "
+
 def getSubsidiary(names:list):
     """
     Returns the internal id for a subsidiary given its name.

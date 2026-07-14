@@ -10,7 +10,7 @@ from API_Clients import API_KeyStore
 
 # Selectable models and thinking modes, indexed from 0 (lightest) upward, so a
 # caller scales capability with a single integer rather than a magic string.
-MODELS = ["claude-haiku-4-5", "claude-sonnet-4-6", "claude-opus-4-8"]
+MODELS = ["claude-haiku-4-5", "claude-sonnet-5", "claude-opus-4-8"]
 THINKING_TYPES = ["disabled", "enabled", "adaptive"]
 
 # Defaults as indices into the lists above. Sonnet with thinking off is the

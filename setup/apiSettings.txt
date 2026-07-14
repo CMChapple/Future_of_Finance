@@ -1,2 +1,8 @@
-<This is a placeholder file>
-<This file will be removed later>
+# Recommended options are (as of last update) "haiku-4-5", "sonnet-5", "opus-4-8"
+claude_model=sonnet-5
+
+# Recommended as 0 on scale of [none - thinking - adaptive]. Thinking use is costly and provides little in this context as figures are pre-calculated and prompts are straight-forward
+claude_thinking=0
+
+# A minimum of 1000 is recommended for sonnet-5, less tokens may cut outputs short on complex models
+claude_default_max_tokens=2000
