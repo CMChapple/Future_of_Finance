@@ -1,15 +1,62 @@
-account=account
-account_fullname=fullname
-account_id=id
-account_name=accountsearchdisplayname
-account_desc=description
-account_number=acctnumber
-account_type=accttype
-accounting_line_account=account
-accounting_line_amount=amount
-accounting_line_posting=posting
-accounting_line_transaction=transaction
-accounting_line_transactionline=transactionline
+###### Tables and Variables
+### Account Table
+acc-table=account
+acc-fullname=fullname
+acc-id=id
+acc-name=accountsearchdisplayname
+acc-desc=description
+acc-number=acctnumber
+acc-type=accttype
+
+### Accounting Period
+accounting_period_table=accountingperiod
+ap_end=enddate
+acp-id=id
+
+### Currency
+currency-table=currency
+cur-icon=displaysymbol
+cur-id=id
+cur-symbol=symbol
+
+### Transaction
+trans-table=transaction
+trans-accounting_line=transactionaccountingline
+trans-currency=currency
+trans-date=trandate
+trans-id=id
+trans-period=postingperiod
+
+### Transaction Accounting Line
+tal-amount=amount
+tal-posting=posting
+tal-transaction=transaction
+tal-trans-line=transactionline
+tal-account=account
+
+### Transaction Line
+trans-line_table=transactionline
+trans-line_id=id
+trans-line_subsidiary=subsidiary
+trans-line_transaction=transaction
+
+### Subsidiary
+subsidiary=subsidiary
+subsidiary_id=id
+subsidiary_name=name
+
+##### Accounts
+### Account IDs
+id_accounts_receivable='1110'
+id_pledges_receivable='1210'
+id_grants_receivable='1240'
+id_inventory='1400'
+id_prepaid_expense='1455'
+id_tax_sales='2290'
+id_tax_purchase='1520'
+id_accounts_payable='2010'
+
+### Account Types
 accounts_payable='AcctPay'
 accounts_receivable='AcctRec'
 bank='Bank'
@@ -20,16 +67,6 @@ deferred_revenue='DeferRevenue'
 equity='Equity'
 expense='Expense'
 fixed_assets='FixedAsset'
-fiscal_day=1
-fiscal_month=1
-id_accounts_receivable='1110'
-id_pledges_receivable='1210'
-id_grants_receivable='1240'
-id_inventory='1400'
-id_prepaid_expense='1455'
-id_tax_sales='2290'
-id_tax_purchase='1520'
-id_accounts_payable='2010'
 income='Income'
 long_term_liabilities='LongTermLiab'
 other_assets='OthAsset'
@@ -37,16 +74,4 @@ other_current_assets='OthCurrAsset'
 other_current_liabilities='OthCurrLiab'
 other_expense='OthExpense'
 other_income='OthIncome'
-period_enddate=enddate
-subsidiary=subsidiary
-subsidiary_id=id
-subsidiary_name=name
-transaction=transaction
-transaction_accounting_line=transactionaccountingline
-transaction_date=trandate
-transaction_id=id
-transaction_line=transactionline
-transaction_line_id=id
-transaction_line_subsidiary=subsidiary
-transaction_line_transaction=transaction
 unbilled_receivable='UnbilledRec'

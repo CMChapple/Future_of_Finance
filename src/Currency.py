@@ -43,16 +43,18 @@ def currency(amount:float, currency:str, accuracy=2):
     $x,xxx.xx or ($x,xxx.xx) format ($ being an example symbol)
     """
     if amount == nan:
-        return nan
+        return "-"
     else:
         amount = float(amount)
     
-    if amount >= 0:
+    if amount > 0:
         amount = float(amount)
         return f"{currency}{amount:,.2f}"
     elif amount < 0:
         amount = float(amount)
         return f"({currency}{-1*amount:,.2f})"
+    elif amount == 0:
+        return "-"
     else:
         return amount
     

@@ -47,4 +47,3 @@ def hcTimeTrial(reps = 10):
         times._set_value(i, a)
     print(times.describe())
     print(times.to_string())
-

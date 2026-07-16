@@ -5,7 +5,7 @@ if __name__ == "__main__":
     import sys, os
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from pandas import DataFrame, concat, to_numeric
+from pandas import DataFrame, concat, to_numeric, Series
 from numpy import sum
 import numpy as np
 from Alias import alias
@@ -17,8 +17,6 @@ from Reports.PDF_Creator import buildPDF, view_story
 from Styles import COLORS, text_colors, red_print, months
 import QueryHandler as q
 from concurrent.futures import ThreadPoolExecutor
-
-CONCURRENCY = 0
 
 def activity_summary(category_summary, subsidiaries, start_date, end_date, native_currency, display_currency, convert):
     closing_cash = {}
@@ -63,164 +61,120 @@ def activity_summary(category_summary, subsidiaries, start_date, end_date, nativ
     return summary, closing_cash
     
 
-def operating_activities(start_date, end_date, subsidiary_id, native_currency, display_currency, convert=False, subsidiaries=None):
+def build_table(start_date:str, end_date:str, subsidiaries:list, 
+                native_currency:str, display_currency:str, 
+                forecasted_months:int, convert=False):
     """
-    Pulls operating activity and net income data, then creates a one column Data Frame. Meant to be used to break down DataFrame construction by subsidiary, then concatonated together.
+    Creates a concatenated table of operating, investing, and financing activity for the specified period, converting currencies in the process if desired.
 
-    :param subsidiary: the ID of the desired subsidiary, used as a key for the subsidiaries dictionary
-    :type subsidiary: string
-    :returns: A one column DataFrame for the specified subsidiary
-    :rtype: DataFrame
+    :param dates: `start_date` is the lower bound of the search and `end_date`, the upper. Formatted in 'DD/MM/YYYY' format. 
+    :type dates: String
+    :param subsidiaries: A dictionary of {name: id} for each subsidiary searched
+    :type subsidiaries: Dictionary{String:String}
+    :param currencies: `native_currency` is the original currency and `display_currency` is the desired output currency. Both should be in the form of a the officially recognized three letter code (i.e. 'USD', 'GBP', 'EUR', etc.). Display currency must be passed additionally with " (chars)" where chars is the character(s) representing the currency (i.e. 'USD ($)', 'DKK (kr)'). Native currency may be passed in this way but has no effect/will be truncated.
+    :type currencies: String
+    :param forecasted_months: #! this is actually incorrect logic now that I look back on it and need to fix
+    :param convert: Gets wether the user wants the numbers converted over
+
+    :returns: A tuple containing the constructed dataframe, and a two dimensional Dictionary containing {subsidiary: category: per-month average}
+    :rtype: Tuple(DataFrame, Dictionary{String:{String:Float}})
     """
 
-    # Pulls Operating Activity data for the subsidiary
-    data = q.operatingActivities(start=start_date, end=end_date, subsidiary=subsidiary_id)
-    # Pulls Net Income for the subsidiary
-    net_data = q.getCategories(["Net Income"], start_date=start_date, end_date=end_date, subsidiary_id=subsidiary_id, group_by="ap.enddate, category")
+    kwargs = {"start_date":start_date, "end_date": end_date, "subsidiaries":subsidiaries}
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        data = ex.submit(q.get_activities, **kwargs)
+        net_data = ex.submit(q.getCategories, categories=["Net Income"],  **kwargs)
 
-    net = DataFrame(net_data)                          # Transforms data into a DF
-    net["amount"] = to_numeric(net["amount"])     # Transforms amount column into numerical values for calculations
-    net = net.rename(columns={'category':'account'})
+    data                = data.result()
+    net_data            = net_data.result()
+    df                  = DataFrame(data)
+    net_df              = DataFrame(net_data)
+    opac, invac, finac  = DataFrame(), DataFrame(), DataFrame()
+    average_month       = {}
 
-    df = DataFrame(data=data)
-    df = concat([df,net])
+    # Establishes the lines on which the DataFrame is partitioned, based off of assigned names, not NetSuite accounts
+    # TODO Perhaps splitting operating activity into three categories would allow for further abstraction and organization
+    operating_accounts  = ["Accounts Receivable", "Pledges Receivable", 
+                           "Grants Receivable", "Inventory Asset", "Prepaid Expenses", 
+                           "Accounts Payable", "Total Adjustments",
+                           "Net Income", "Tax on Sales", "Tax on Purchases"]
+    investing_accounts  = ["Fixed Assets", "Other Assets"]
+    financial_accounts  = ["Long-Term Liabilities", "Opening Balance / Equity", "Other Equity"]
     
-    data += net_data
+    ############################### OPERATING ACTIVITIES ###############################
+    def operating_activities(subsidiary_data_agg : DataFrame):
+        is_operating = subsidiary_data_agg.index.isin(operating_accounts)
+        operating_data = DataFrame(subsidiary_data_agg[is_operating][["amount"]])
+        print(type(operating_data))
+        
+        # Creates Sales Tax Payables row from Tax on Purchases and Tax on Sales
+        purchase_tax = operating_data.loc["Tax on Purchases"]["amount"]
+        sales_tax = operating_data.loc["Tax on Sales"]["amount"]
+        operating_data = concat([operating_data, DataFrame({"amount":purchase_tax + sales_tax}, 
+                                                           index=["Sales Tax Payable"])])
+        print(type(operating_data))
 
-    df = df.reset_index(drop=True)
+        operating_data = operating_data.reindex(["Net Income", "Accounts Receivable", 
+                                                   "Pledges Receivable", "Grants Receivable", 
+                                                   "Inventory Asset", "Prepaid Expenses", 
+                                                   "Accounts Payable",
+                                                   "Sales Tax Payable", "Total Adjustments", 
+                                                   "TOTAL OPERATING ACTIVITIES"], fill_value=nan)
+        
+        total_adjustments = operating_data[operating_data.index != "Net Income"]["amount"].sum()
+        operating_data.loc["Total Adjustments", "amount"] = total_adjustments
+        total_activity = (operating_data.loc["Net Income"] + total_adjustments).values
+        operating_data.loc["TOTAL OPERATING ACTIVITIES", "amount"] = total_activity
+        
+        ### CALCULATE AVERAGE PER MONTHS
+        average_month = float(operating_data.loc["TOTAL OPERATING ACTIVITIES", "amount"] / forecasted_months)
+
+        return operating_data, average_month
     
-    df["amount"] = to_numeric(df["amount"])
+    ############################### INVESTING ACTIVITIES ###############################
+    def investing_activities(subsidiary_data : DataFrame):
+        is_investing = subsidiary_data.index.isin(investing_accounts)
+        investing_data = DataFrame(subsidiary_data[is_investing]["amount"])
+        investing_data = investing_data.reindex(investing_accounts + ["TOTAL INVESTING ACTIVITIES"], fill_value=0)
+        investing_data.loc["TOTAL INVESTING ACTIVITIES", "amount"] = investing_data["amount"].sum()
+
+        average_month = float(investing_data.loc["TOTAL INVESTING ACTIVITIES", "amount"] / forecasted_months)
+
+        return investing_data, average_month
+
+    ############################### FINANCIAL ACTIVITIES ###############################
+    def financial_activities(subsidiary_data : DataFrame):
+        is_financial = subsidiary_data.index.isin(financial_accounts)
+        finance_data = DataFrame(subsidiary_data[is_financial]["amount"])
+        finance_data = finance_data.reindex(financial_accounts + ["TOTAL FINANCING ACTIVITIES"], fill_value=0)
+        finance_data.loc["TOTAL FINANCING ACTIVITIES", "amount"] = finance_data["amount"].sum()
+
+        average_month = float(finance_data.loc["TOTAL FINANCING ACTIVITIES", "amount"] / forecasted_months)
+
+        return finance_data, average_month
+        
     
-    # Converts currency from native to display based on period, then sums periods for each account
-    if convert:
-        df = convert_dataframe(df, native_currency, display_currency)
-    df = df.groupby("account", as_index=False).agg(amount=("amount", 'sum'))
+    for subsidiary in subsidiaries:
+        subsidiary_match = df[subsidiary.replace(" ", "").lower()] == "True"
+        subsidiary_data = df[subsidiary_match][['amount', 'account', 'period']]
 
-    # Set index to account for descriptive parsing
-    df.set_index("account", drop=True, inplace=True) 
+        net_df = net_df.rename(columns={'category':'account'})
+        subsidiary_match = net_df[subsidiary.replace(" ", "").lower()] == "True"
+        subsidiary_data = concat([subsidiary_data, net_df[subsidiary_match]])
 
-
-    # Creates Sales Tax Payables row from Tax on Purchases and Tax on Sales
-    df = concat([df, 
-                    DataFrame({"amount":
-                            df.loc["Tax on Purchases"]["amount"] + df.loc["Tax on Sales"]["amount"]}, 
-                            index=["Sales Tax Payable"])])
-
-
-    df = df.reindex(["Net Income", "Accounts Receivable", "Pledges Receivable", "Grants Receivable", 
-                        "Inventory Asset", "Prepaid Expenses", "Accounts Payable",
-                        "Sales Tax Payable", "Total Adjustments", "TOTAL OPERATING ACTIVITIES"], fill_value=nan)
-    
-    df.loc["Total Adjustments", "amount"] = df[df.index != "Net Income"]["amount"].sum()
-    df.loc["TOTAL OPERATING ACTIVITIES", "amount"] = sum([df.loc["Net Income"], df.loc["Total Adjustments"]])
-    
-
-    data_df = DataFrame(data)
-    data_df["amount"] = to_numeric(data_df["amount"])
-    data_df = data_df.groupby("period").agg(amount=("amount", "sum"))
-    average_month = data_df["amount"].mean()
-
-
-    return df, average_month
-
-
-def investing_activities(start_date, end_date, subsidiary_id, convert, native_currency, display_currency, subsidiaries=None):
-    data = q.investingActivities(start_date, end_date, subsidiary_id)
-    if data:
-        df = DataFrame(data)
-        df["amount"] = to_numeric(df["amount"])
-
+        # Converts currency from native to display based on period, then sums periods for each account
+        
+        subsidiary_data["amount"] = to_numeric(subsidiary_data["amount"])
         if convert:
-            df = convert_dataframe(df, native_currency, display_currency)
+            subsidiary_data = convert_dataframe(subsidiary_data, native_currency, display_currency)
+        subsidiary_data_agg = subsidiary_data.groupby("account", as_index=True).agg(amount=("amount", 'sum'))
 
-        fixed_assets = alias['fixed_assets'].strip("'")
+        average_month[subsidiary] = {}
 
-        df_fixed = df[df["type"] == fixed_assets].groupby("account").agg(amount=("amount", "sum"))
-        df_other = df[df["type"] != fixed_assets].groupby("account").agg(amount=("amount", "sum"))
-
-        fixed = {"amount": df_fixed["amount"].sum(), "account": "Total Fixed Assets"}
-        other = {"amount": df_other["amount"].sum(), "account": "Total Other Assets"}
-        total = {"amount": fixed["amount"] + other["amount"], "account": "TOTAL INVESTING ACTIVITIES"}
-
-        df = concat([DataFrame(fixed, index=[fixed["account"]]), df_fixed, DataFrame(other, index=[other["account"]]), df_other, DataFrame(total, index=[total["account"]])])
-
-        df.drop(columns="account", inplace=True)
-    else:
-        df = DataFrame(index=["Total Fixed Assets", "Total Other Assets", "TOTAL INVESTING ACTIVITIY"], 
-                       columns=["amount"])
-        red_print(df)
-        data = ['']
-
-    data_df = DataFrame(data)
-    data_df = data_df.fillna(0)
-    data_df["amount"] = to_numeric(data_df["amount"])
-    data_df = data_df.groupby("period").agg(amount=("amount", "sum"))
-    average_month = data_df["amount"].mean()
-
-    return df, average_month
-
-
-def financial_activities(start_date, end_date, subsidiary_id, convert, native_currency, display_currency, subsidiaries=None):
-    data = q.financialActivities(start_date=start_date, end_date=end_date, subsidiary_id=subsidiary_id)
-    if data:
-        df = DataFrame(data)
-        df["amount"] = to_numeric(df["amount"])
-
-        if convert:
-            df = convert_dataframe(df, native_currency, display_currency)
-        df = df.groupby("account").agg(amount=("amount", "sum"))
-
-        df.reindex(["Long-Term Liabilities", 
-                      "Opening Balance / Equity", 
-                      "Other Equity", 
-                      "TOTAL FINANCING ACTIVITIES"], fill_value=nan)
-
-        total = DataFrame({"amount": df["amount"].sum()}, index=["TOTAL FINANCING ACTIVITIES"])
-        df = concat([df, total])
-
-        data_df = DataFrame(data)
-        data_df = data_df.fillna(0)
-        data_df["amount"] = to_numeric(data_df["amount"])
-        data_df = data_df.groupby("period").agg(amount=("amount", "sum"))
-        average_month = data_df["amount"].mean()
-    else:
-        df = DataFrame(index=["Long-Term Liabilities", 
-                        "Opening Balance / Equity", 
-                        "Other Equity", 
-                        "TOTAL FINANCING ACTIVITIES"], 
-                    columns=["amount"])
-        average_month = 0
-    
-    
-
-    return df, average_month
-
-
-def build_table(table:function, func_name, color="GREEN", kwargs=None):
-    threads = {}
-
-    opac = DataFrame()
-    print(kwargs)
-    average_months = kwargs["average_months"]
-    del kwargs["average_months"]
-
-    subsidiaries = kwargs["subsidiaries"]
-    with ThreadPoolExecutor(max_workers=len(subsidiaries)) as ex:
-        for subsidiary in subsidiaries:
-            kwargs["subsidiary_id"] = subsidiaries[subsidiary]
-            threads[subsidiary] = ex.submit(table, **kwargs)
-
-    
-    for subsidiary in threads.keys():
-        opac[subsidiary] = threads[subsidiary].result()[0]
-        average_months[subsidiary][func_name] = threads[subsidiary].result()[1]
-
-    # opac = opac.map(currency, currency="$")
-    # opac = opac.replace(nan, "-")
-    red_print(opac, text_colors[color])
-    opac.insert(0,"category", opac.index)
-
-    return opac, average_months
+        opac[subsidiary], average_month[subsidiary]["Operating CF"] = operating_activities(subsidiary_data_agg)
+        invac[subsidiary], average_month[subsidiary]["Investing CF"] = investing_activities(subsidiary_data_agg)
+        finac[subsidiary], average_month[subsidiary]["Financial CF"] = financial_activities(subsidiary_data_agg)
+    return concat([opac, invac, finac]), average_month
 
 
 def forecast(average_months: dict, start_date, growth = 0.02, months = 6):
@@ -238,7 +192,7 @@ def forecast(average_months: dict, start_date, growth = 0.02, months = 6):
         forecast = DataFrame(data=month_range)
             
         data = average_months[subsidiary]
-        data["Net Income"] = data.sum()
+        data["Net Income"] = data[data.index != "Closing Cash"].sum()
         for category in data.index:
             forecast.loc[0, category] = data[category] * (1 + growth)
             for index in range(1,months):
@@ -248,11 +202,8 @@ def forecast(average_months: dict, start_date, growth = 0.02, months = 6):
                 forecast.loc[index, category] = forecast.loc[index-1, category] * (1 + growth)
     
         forecast = forecast.rename(columns={0: "period"})
-        forecast = forecast.set_index("period")
+        forecast = forecast.set_index("period", drop=False)
         # forecast = forecast.map(currency, currency="$")
-
-        forecast.insert(0, "period", forecast.index)
-        
         
         forecasts[subsidiary] = forecast
     return forecasts
@@ -316,27 +267,21 @@ def main(start_date:list = ["1","1","2026"],
 
     kwargs = {"native_currency": native_currency, "display_currency": 
               display_currency, "subsidiaries": subsidiary_ids, "start_date":start,
-              "end_date":end, "convert":convert, "average_months": average_months}
+              "end_date":end, "convert":convert, "forecasted_months": forecasted_months}
 
-    
-    with ThreadPoolExecutor(max_workers=3) as ex:
-        operating = ex.submit(build_table, table=operating_activities, kwargs=kwargs.copy(),
-                                    color="GREEN", func_name="Operating CF")
-        investing = ex.submit(build_table, table=investing_activities, kwargs=kwargs.copy(),
-                                    color="YELLOW", func_name="Investing CF")
-        financing = ex.submit(build_table, table=financial_activities, kwargs=kwargs.copy(),
-                                    color="GREEN", func_name="Financial CF")
-    
-    
-    category_detail =   operating.result()[0]
-    category_detail =   concat([category_detail, investing.result()[0]])
-    category_detail =   concat([category_detail, financing.result()[0]])
 
+    operating = build_table(**kwargs)
+
+    category_detail = operating[0]
+    average_months  = operating[1]
+
+    category_detail.insert(loc=0, column="category", value=category_detail.index)
     red_print(category_detail, text_colors['BLUE'])
 
-    del kwargs["average_months"]
 
-    (summary, close) = activity_summary(category_detail.copy(), **kwargs)
+    del kwargs["forecasted_months"]
+
+    summary, close = activity_summary(category_detail.copy(), **kwargs)
 
     red_print(summary)
 

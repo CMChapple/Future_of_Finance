@@ -2,77 +2,108 @@ from API_Clients.NetSuiteClient import query
 from Alias import alias
 
 category_search = {
-    "Current Assets" : f"a.{alias['account_type']} IN ({alias['bank']},{alias['accounts_receivable']},{alias['other_current_assets']},{alias['unbilled_receivable']})",
+    "Current Assets" : f"a.{alias['acc-type']} IN ({alias['bank']},{alias['accounts_receivable']},{alias['other_current_assets']},{alias['unbilled_receivable']})",
 
-    "Fixed Assets" : f"a.{alias['account_type']} = {alias['fixed_assets']}",
+    "Fixed Assets" : f"a.{alias['acc-type']} = {alias['fixed_assets']}",
 
-    "Other Assets" : f"a.{alias['account_type']} IN ({alias['other_assets']},{alias['deferred_expense']})",
+    "Other Assets" : f"a.{alias['acc-type']} IN ({alias['other_assets']},{alias['deferred_expense']})",
 
-    "Current Liabilities" : f"a.{alias['account_type']} IN ({alias['accounts_payable']},{alias['credit_card']},{alias['other_current_liabilities']},{alias['deferred_revenue']})",
+    "Current Liabilities" : f"a.{alias['acc-type']} IN ({alias['accounts_payable']},{alias['credit_card']},{alias['other_current_liabilities']},{alias['deferred_revenue']})",
 
-    "Long-Term Liabilities" : f"a.{alias['account_type']} = {alias['long_term_liabilities']}",
+    "Long-Term Liabilities" : f"a.{alias['acc-type']} = {alias['long_term_liabilities']}",
 
-    "Net Income" : f"a.{alias['account_type']} IN ({alias['income']},{alias['other_income']},{alias['expense']},{alias['other_expense']},{alias['cost_of_goods_sold']})",
+    "Net Income" : f"a.{alias['acc-type']} IN ({alias['income']},{alias['other_income']},{alias['expense']},{alias['other_expense']},{alias['cost_of_goods_sold']})",
 
-    "Retained Earnings" : f"a.{alias['account_type']} IN ({alias['income']},{alias['other_income']},{alias['expense']},{alias['other_expense']},{alias['cost_of_goods_sold']})"
+    "Retained Earnings" : f"a.{alias['acc-type']} IN ({alias['income']},{alias['other_income']},{alias['expense']},{alias['other_expense']},{alias['cost_of_goods_sold']})"
 }
 
-# TODO make alias for AP
-def joinTable(tables:list):
+def join_table(tables:list):
     """
-    Creates a table using inner joins to further remove risk of minor errors. Takes a list of string table names and creates a FROM/JOIN statement. transaction accounting line is always given as it is required for most other joins. Takes (as either name or code)
-    - account (a)
-    - transaction (t)
-    - transaction line (tl)
-    - accounting period (ap) (NOTE: transaction is a dependency for accounting period)"""
+    ## Join Table
+    Creates a table using inner joins to further remove risk of minor errors. Takes a list of string table names and creates a FROM/JOIN statement but does not include FROM keyword. Transaction Accounting Line is always given as it is required for most other joins. Takes (as either name or code)
+    ### Tables
+    - transaction accounting line (tal)<br>Included by default, required for non ap joins
+    - account (a)<br>Required for identifying entities
+    - transaction (t)<br>Required for dates and accounting period searches
+    - transaction line (tl)<br>Required for subsidiary searches
+    - accounting period (ap)<br>Required for period dates used for currency conversions. Uses transactions as a dependency
+    - currency (c) <br>Required for currency conversions, uses transactions as a dependency
+    ### Proper Call
+    FROM {join_table(['a', 't', 'tl', 'ap', 'c'])}
 
-    joined = f"        FROM {alias['transaction_accounting_line']} tal"
+    :rtype: String
+    :returns: A SQL statement fragment used as FROM {join_table(['tables'])}"""
+
+    joined = f"{alias['trans-accounting_line']} tal"
     if "account" in tables or "a" in tables:
         joined += f"""        
-        INNER JOIN {alias['account']} AS a
-            ON tal.{alias['accounting_line_account']} = a.{alias['account_id']}"""
+        INNER JOIN {alias['acc-table']} AS a
+            ON tal.{alias['tal-account']} = a.{alias['acc-id']}"""
         
     if "transaction" in tables or "t" in tables:
         joined += f"""        
-        INNER JOIN {alias['transaction']} AS t
-            ON tal.{alias['accounting_line_transaction']} = t.{alias['transaction_id']}"""
+        INNER JOIN {alias['trans-table']} AS t
+            ON tal.{alias['tal-transaction']} = t.{alias['trans-id']}"""
         
     if "transaction line" in tables or "tl" in tables:
         joined += f"""        
-        INNER JOIN {alias['transaction_line']} AS tl
-            ON tal.{alias['accounting_line_transaction']} = tl.{alias['transaction_line_transaction']}
-            AND tal.{alias['accounting_line_transactionline']} = tl.{alias['transaction_line_id']}"""
+        INNER JOIN {alias['trans-line_table']} AS tl
+            ON tal.{alias['tal-transaction']} = tl.{alias['trans-line_transaction']}
+            AND tal.{alias['tal-trans-line']} = tl.{alias['trans-line_id']}"""
         
     if "accounting period" in tables or "ap" in tables:
         joined += f"""        
-        INNER JOIN accountingperiod AS ap
-            ON ap.id = t.postingperiod"""
+        INNER JOIN {alias['accounting_period_table']} AS ap
+            ON ap.{alias['acp-id']} = t.{alias['trans-period']}"""
+        
+    if "currency" in tables or 'c' in tables:
+        joined += f"""
+        INNER JOIN {alias['currency-table']} AS c
+            on t.{alias['trans-currency']} = c.{alias['cur-id']}
+        """
     return joined
 
-def querifyVar(start_date:str=None, end_date:str=None, subsidiary_id:str=None):
-    """Takes in variables and returns SQL processable strings"""
+def querifyVar(start_date:str=None, end_date:str=None):
+    """DEPRECIATED USE SEARCH BUILDER INSTEAD Takes in variables and returns SQL processable strings. Still used in one method, fix then remove this"""
 
     start_date = f"TO_DATE('{start_date}','DD/MM/YYYY')" if start_date else None
     end_date = f"TO_DATE('{end_date}','DD/MM/YYYY')" if end_date else None
-    subsidiary_search = f"AND tl.{alias['transaction_line_subsidiary']} = '{subsidiary_id[0]}'" if subsidiary_id and subsidiary_id[0] != "" else ""
 
-    return (start_date, end_date, subsidiary_search)
+    return (start_date, end_date)
 
-def search_builder(start_date:str=None, end_date:str=None, subsidiary_id:str=None):
+def search_builder(start_date:str=None, end_date:str=None, subsidiary_ids:str=None):
+    """
+    Builds the general search form.
+    
+    :param dates: Takes `start_date` and `end_date` as strings in the form of "DD/MM/YYYY". Omitted by default or set to None
+    :param subsidiary_ids: Can take a string of subsidiaries in the form "s_id, s_id, s_id" but can not handle consolidated. TODO add consolidated support. Omitted by default or set to None
 
-    end_date = f"AND {alias["transaction_date"]} <= TO_DATE('{end_date}','DD/MM/YYYY')" if end_date else ""
-    start_date = f"AND {alias["transaction_date"]} >= TO_DATE('{start_date}','DD/MM/YYYY')" if start_date else ""
-    subsidiary_search = f"AND tl.{alias['transaction_line_subsidiary']} = '{subsidiary_id}'" if subsidiary_id and subsidiary_id != "" else ""
+    :returns: A string search in the form of <br>tal.posting = 'T'<br>AND trandate >= TO_DATE('{start_date}','DD/MM/YYYY')<br>AND trandate <= TO_DATE('{start_date}','DD/MM/YYYY')<br>AND tl.subsidiary IN ('{subsidiary_ids}')<br>returning empty lines when no parameter is specified
+    """
+    end_date = f"AND {alias["trans-date"]} <= TO_DATE('{end_date}','DD/MM/YYYY')" if end_date else ""
+    start_date = f"AND {alias["trans-date"]} >= TO_DATE('{start_date}','DD/MM/YYYY')" if start_date else ""
+    subsidiary_search = f"AND tl.{alias['trans-line_subsidiary']} IN ('{subsidiary_ids}')" if subsidiary_ids and subsidiary_ids != "" else ""
 
-    search = f"""tal.{alias["accounting_line_posting"]} = 'T'
+    search = f"""tal.{alias["tal-posting"]} = 'T'
         {end_date}
         {start_date}
         {subsidiary_search}
         """
     return search
 
-# def subsidiary_grouping(subsidiaries):
-#     grouping = "CASE "
+def subsidiary_grouping(subsidiaries):
+    grouping = []
+    subs = []
+    for subsidiary in subsidiaries:
+        subsidiary_id = subsidiaries[subsidiary]
+        subsidiary = subsidiary.replace(" ", "").lower()
+        if subsidiary == 'consolidated':
+            grouping += ["'True' AS consolidated"]
+            subs += ['consolidated']
+        else:
+            grouping +=[f"\n                 CASE WHEN tl.{alias["trans-line_subsidiary"]} = {subsidiary_id} THEN 'True' END AS {subsidiary}"]
+            subs += {subsidiary}
+    return ",".join(grouping), ",".join(subs)
 
 def getSubsidiary(names:list):
     """
@@ -97,7 +128,7 @@ def getSubsidiary(names:list):
         
 def getCategories(categories: list, 
                   end_date: str, start_date = None, 
-                  subsidiary_id: str = "",
+                  subsidiaries: str = "",
                   group_by="period, category"):
     """
     Computes the as-of-date total for each requested balance-sheet category in
@@ -116,30 +147,25 @@ def getCategories(categories: list,
     :rtype: list
     """
 
-    start_date, end_date, subsidiary_search = querifyVar(start_date, end_date, subsidiary_id) 
-
-    as_of = f"t.{alias['transaction_date']} <= {end_date}"
-    start_date_text = f"AND t.{alias['transaction_date']} >= {start_date})" if start_date else ""
+    search = search_builder(start_date, end_date)
+    select_subsidiaries, select_names = subsidiary_grouping(subsidiaries)
 
     
     if not group_by:
         select = f""", tranid, trandate, accountsearchdisplayname""" if not group_by else ""
         order_by = "ORDER BY category, accountsearchdisplayname, trandate"
-        group = ""
         group_by = ""
         amount = "amount"
     else:
         select = ""
-        group = "GROUP BY"
+        group_by = "GROUP BY " + group_by + ", " + select_names
         amount = "SUM(amount)"
         order_by = ""
 
-    net_income = False
+    net_income, ret_income = False, False
     if "Net Income" in categories:
         categories.remove("Net Income")
         net_income = True
-
-    ret_income = False
     if "Retained Earnings" in categories:
         categories.remove("Retained Earnings")
         ret_income = True
@@ -152,19 +178,15 @@ def getCategories(categories: list,
 
     output = []
 
-    if len(categories): # Runs if there is an item in categories (same as != 0)
+    if len(categories): # Runs if there is an item in categories (len!=0)
         prompt = f"""
             WITH classified AS
                 (SELECT
                     {classify} AS category,
-                    tal.amount AS amount,
-                    ap.enddate AS period{select}
-                {joinTable(['a', 't', 'tl', 'ap'])}
-                WHERE
-                    tal.{alias['accounting_line_posting']} = 'T'
-                    AND {as_of}
-                    {subsidiary_search}
-                    {start_date_text})
+                    tal.{alias["tal-amount"]} AS amount,
+                    ap.enddate AS period, {select_subsidiaries} {select}
+                FROM {join_table(['a', 't', 'tl', 'ap'])}
+                WHERE {search})
             SELECT
                 category,
                 CASE
@@ -172,10 +194,10 @@ def getCategories(categories: list,
                         THEN -1 * {amount}
                     ELSE {amount}
                 END AS amount,
-                period{select}
+                period, {select_names}{select}
             FROM classified
             WHERE category IS NOT NULL
-            {group} {group_by}
+            {group_by}
             {order_by}
             """
         output += query(prompt)
@@ -191,15 +213,10 @@ def getCategories(categories: list,
         SELECT 
             -1 * {amount} AS amount,
             'Retained Earnings' AS category,
-            ap.enddate AS period{select}
-        {joinTable(['a', 't', 'tl', 'ap'])}
-        WHERE tal.{alias['accounting_line_posting']} = 'T'
-            AND ({category_search["Net Income"]}
-                AND t.{alias['transaction_date']} < {start_date})
-            OR (a.{alias['account_type']} = {alias['equity']}
-                AND t.{alias['transaction_date']} <= {end_date})
-            {subsidiary_search}
-        {group} {group_by}
+            ap.enddate AS period, {select_subsidiaries}{select}
+        FROM {join_table(['a', 't', 'tl', 'ap'])}
+        WHERE {search}
+        {group_by}
         {order_by}
         """
         output += query(prompt)
@@ -208,25 +225,30 @@ def getCategories(categories: list,
     if net_income:
         order_by = order_by.replace("category,", "").replace("category", "")
         prompt = f"""
-        SELECT 
-            -1 * {amount} AS amount,
-            ap.enddate AS period,
-            'Net Income' AS category{select}
-        {joinTable(['a', 't', 'tl', 'ap'])}
-        WHERE tal.{alias['accounting_line_posting']} = 'T'
-            AND {category_search["Net Income"]}
-            AND t.{alias['transaction_date']} >= {start_date}
-            AND t.{alias['transaction_date']} <= {end_date}
-            {subsidiary_search}
-        {group} {group_by}
+        WITH query AS (
+            SELECT 
+                -1 * tal.{alias["tal-amount"]} AS amount,
+                ap.{alias['ap_end']} AS period,
+                'Net Income' AS category,
+                {select_subsidiaries}
+                {select}
+            FROM {join_table(['a', 't', 'tl', 'ap'])}
+            WHERE {search} 
+                AND {category_search["Net Income"]})
+        SELECT
+            {amount} as amount, 
+            period, 
+            category, 
+            {select_names} {select}
+        FROM query
+        {group_by}
         {order_by}"""
         output += query(prompt)
     return output
 
-
 def getSignificantAccounts(date:str, fiscal_year:str, subsidiary_id:str, head:int):
 
-    subsidiary_search = f"AND tl.{alias['transaction_line_subsidiary']} = {subsidiary_id}" if subsidiary_id else ""
+    subsidiary_search = f"AND tl.{alias['trans-line_subsidiary']} = {subsidiary_id}" if subsidiary_id else ""
 
     prompt = f"""
     WITH classified AS (
@@ -243,19 +265,19 @@ def getSignificantAccounts(date:str, fiscal_year:str, subsidiary_id:str, head:in
                 WHEN {category_search["Long-Term Liabilities"]}
                     THEN 'Long-Term Liabilities'
                 WHEN {category_search["Net Income"]}
-                    AND t.{alias['transaction_date']} >= TO_DATE('{fiscal_year}','DD/MM/YYYY')
+                    AND t.{alias['trans-date']} >= TO_DATE('{fiscal_year}','DD/MM/YYYY')
                     THEN 'Net Income'
                 WHEN {category_search["Net Income"]}
-                    AND t.{alias['transaction_date']} <  TO_DATE('{fiscal_year}','DD/MM/YYYY')
+                    AND t.{alias['trans-date']} <  TO_DATE('{fiscal_year}','DD/MM/YYYY')
                     THEN 'Retained Earnings'
-                WHEN a.{alias['account_type']} = {alias['equity']}
+                WHEN a.{alias['acc-type']} = {alias['equity']}
                     THEN 'Retained Earnings'
             END AS category,
-            a.{alias['account_name']} AS account,
-            tal.{alias['accounting_line_amount']} AS amount
-        {joinTable(['a', 't', 'tl'])}
-        WHERE tal.{alias['accounting_line_posting']} = 'T'
-            AND t.{alias['transaction_date']} <= TO_DATE('{date}','DD/MM/YYYY')
+            a.{alias['acc-name']} AS account,
+            tal.{alias['tal-amount']} AS amount
+        FROM {join_table(['a', 't', 'tl'])}
+        WHERE tal.{alias['tal-posting']} = 'T'
+            AND t.{alias['trans-date']} <= TO_DATE('{date}','DD/MM/YYYY')
             {subsidiary_search}
     ),
     aggregated AS (
@@ -278,88 +300,40 @@ def getSignificantAccounts(date:str, fiscal_year:str, subsidiary_id:str, head:in
 
     return query(prompt)
 
-def operatingActivities(start:str, end:str, subsidiary:str, group_by='period'):
+def get_activities(start_date:str, end_date:str, subsidiaries:str):
     """
     Returns the operational activities for the cash flow statement
     """
 
-    search = search_builder(start, end, subsidiary)
-
-    # if subsidiary:
-    #     subsidiary_search = f"AND tl.{alias['transaction_line_subsidiary']} IN ("
-    #     subsidiary_search += ", ".join(subsidiary) + ")"
-
-    group = "GROUP BY account"
-
-    if group_by:
-        group = group + ", " + group_by
-        amount = "SUM(amount)"
-    else:
-        amount = "amount"
+    search = search_builder(start_date=start_date, end_date=end_date)
+    # Inner select defines the name, outer gets it from the query
+    select_inner, select_outer = subsidiary_grouping(subsidiaries)
 
     prompt = f"""
         WITH query AS (
             SELECT
                 CASE 
-                    WHEN a.{alias["account_number"]} IN ({alias["id_accounts_receivable"]})
+                    WHEN a.{alias["acc-number"]} IN ({alias["id_accounts_receivable"]})
                         THEN 'Accounts Receivable'
-                    WHEN a.{alias["account_number"]} IN ({alias["id_pledges_receivable"]})
+                    WHEN a.{alias["acc-number"]} IN ({alias["id_pledges_receivable"]})
                         THEN 'Pledges Receivable' 
-                    WHEN a.{alias["account_number"]} IN ({alias["id_grants_receivable"]})
+                    WHEN a.{alias["acc-number"]} IN ({alias["id_grants_receivable"]})
                         THEN 'Grants Receivable'
-                    WHEN a.{alias["account_number"]} IN ({alias["id_inventory"]})
+                    WHEN a.{alias["acc-number"]} IN ({alias["id_inventory"]})
                         THEN 'Inventory Asset'
-                    WHEN a.{alias["account_number"]} IN ({alias["id_prepaid_expense"]})
+                    WHEN a.{alias["acc-number"]} IN ({alias["id_prepaid_expense"]})
                         THEN 'Prepaid Expenses'
-                    WHEN a.{alias["account_number"]} IN ({alias["id_tax_sales"]})
+                    WHEN a.{alias["acc-number"]} IN ({alias["id_tax_sales"]})
                         THEN 'Tax on Sales'
-                    WHEN a.{alias["account_number"]} IN ({alias["id_tax_purchase"]})
+                    WHEN a.{alias["acc-number"]} IN ({alias["id_tax_purchase"]})
                         THEN 'Tax on Purchases'
-                    WHEN a.{alias["account_number"]} IN ({alias["id_accounts_payable"]})
+                    WHEN a.{alias["acc-number"]} IN ({alias["id_accounts_payable"]})
                         THEN 'Accounts Payable'
-                END AS account,
-                CASE
-                    WHEN a.{alias["account_number"]} IN ({alias["id_accounts_payable"]})
-                        THEN -1 * tal.{alias["accounting_line_amount"]}
-                    ELSE -1 * tal.{alias["accounting_line_amount"]} 
-                END AS amount,
-                ap.{alias['period_enddate']} AS period
-            {joinTable(['a', 't', 'tl', 'ap'])}
-            WHERE {search})
-        SELECT 
-            {amount} AS amount,
-            account,
-            period
-        FROM query
-        WHERE account IS NOT NULL
-        {group}
-        """
-    return query(prompt)
-
-def investingActivities(start_date, end_date, subsidiary_id):
-
-    search = search_builder(start_date, end_date, subsidiary_id)
-
-    prompt = f"""        SELECT 
-            a.{alias['account_desc']} AS 'account',
-            -1 * SUM(tal.{alias['accounting_line_amount']}) AS amount,
-            ap.{alias['period_enddate']} AS period,
-            a.{alias['account_type']} AS type
-        {joinTable(['a', 't', 'tl', 'ap'])}
-        WHERE ({category_search["Fixed Assets"]} OR {category_search['Other Assets']})
-            AND {search}
-        GROUP BY ap.{alias["period_enddate"]}, a.{alias['account_desc']}, a.{alias['account_type']}"""
-    return query(prompt=prompt)
-
-def financialActivities(start_date, end_date, subsidiary_id):
-
-    search = search_builder(start_date, end_date, subsidiary_id)
-
-    prompt = f"""
-        WITH query AS (
-            SELECT
-                CASE
-                    WHEN a.accttype in ('LongTermLiab') 
+                    WHEN {category_search["Fixed Assets"]}
+                        THEN 'Fixed Assets'
+                    WHEN {category_search['Other Assets']}
+                        THEN 'Other Assets'
+                    WHEN a.accttype in ('LongTermLiab')
                         THEN 'Long-Term Liabilities'
                     WHEN a.sspecacct in ('OpeningBalEquity') 
                         THEN 'Opening Balance / Equity'
@@ -367,25 +341,29 @@ def financialActivities(start_date, end_date, subsidiary_id):
                         AND COALESCE(a.sspecacct, '') NOT IN ('OpeningBalEquity', 'RetEarnings')
                         THEN 'Other Equity'
                 END AS account,
-                tal.amount as amount,
-                ap.enddate as period
-            {joinTable(['a', 't', 'tl', 'ap'])}
+                CASE
+                    WHEN a.{alias["acc-number"]} IN ({alias["id_accounts_payable"]})
+                        THEN -1 * tal.{alias["tal-amount"]}
+                    ELSE -1 * tal.{alias["tal-amount"]} 
+                END AS amount,
+                ap.{alias['ap_end']} AS period,
+                {select_inner}
+            FROM {join_table(['a', 't', 'tl', 'ap'])}
             WHERE {search})
-        SELECT
+        SELECT 
+            SUM(amount) AS amount,
             account,
-            SUM(amount) amount,
-            period
+            period, {select_outer}
         FROM query
         WHERE account IS NOT NULL
-        GROUP BY account, period
-        ORDER BY account, period DESC
+        GROUP BY account, period, {select_outer}
         """
     return query(prompt)
 
-def get_cash(start_date, end_date, subsidiary_id):
+def get_cash(start_date, end_date, subsidiary_ids):
 
-    search = search_builder(end_date=end_date, subsidiary_id=subsidiary_id)
-    start_date, end_date, subsidiary_id = querifyVar(start_date, end_date, subsidiary_id)
+    search = search_builder(end_date=end_date, subsidiary_ids=subsidiary_ids)
+    start_date, end_date = querifyVar(start_date, end_date)
 
     prompt=f"""        SELECT
             SUM(CASE WHEN ap.enddate <  {start_date}
@@ -397,7 +375,7 @@ def get_cash(start_date, end_date, subsidiary_id):
             SUM(CASE WHEN ap.enddate >= TO_DATE('1/1/2026','DD/MM/YYYY')
                     AND ap.enddate <= TO_DATE('30/6/2026','DD/MM/YYYY')
                     THEN tal.amount ELSE 0 END)                       AS net_change
-        {joinTable(['a', 't', 'tl', 'ap'])}
+        FROM {join_table(['a', 't', 'tl', 'ap'])}
         WHERE {search}
         AND a.accttype = 'Bank'
     """
