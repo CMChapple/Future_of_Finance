@@ -96,8 +96,11 @@ def query(prompt: str, *,
         print(f"NetSuite query failed: {exc}") 
         print_lines = prompt.split("\n")
         for row in range(0,len(print_lines)):
-            print(row, print_lines[row])
-        print(output, sep="\n\n")
+            print(row + 1, print_lines[row])
+        # for item in output["o:errorDetails"]:
+        #     for itemitem in item:
+        #         print(".      " + itemitem, sep="\n\n")
+        print(output["o:errorDetails"][0]["detail"].split("]: ")[-1])
         raise BadOutputException()
 
     return result

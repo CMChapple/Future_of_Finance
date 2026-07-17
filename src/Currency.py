@@ -4,7 +4,6 @@
 
 from currency_converter import CurrencyConverter, RateNotFoundError
 from datetime import datetime, timedelta
-from Styles import red_print
 from numpy import nan
 import re
 
@@ -31,14 +30,25 @@ def convert_currency(amount:float, date:str, native_currency: str, display_curre
                 convert_date = convert_date - timedelta(days=1)
         raise RateNotFoundError     # Throws caught exception should it be unfixable
 
-def convert_dataframe(df, native_currency, display_currency):
-    df["amount"] = df.apply(
-        lambda r: convert_currency(r["amount"], r["period"], native_currency, display_currency),
-        axis=1,
-    )   
+def convert_dataframe(df, display_currency:str, native_currency:str=None):
+    """
+    ## Convert DataFrame
+    Passes a DataFrame to convert_currency row by row. If no native currency is specified then it will search the DataFrame for a currency column instead.
+
+    ## Convert Currency
+    Converts a currency between display_currency and native_currency, using currency_converter to get the  European Central Bank's conversion rate for the given date. If date does not have a conversion (such as the case where a transaction from the current period is called) the next date within a month will be called. Should this fail it will raise a RateNotFoundError from the currency_converter library.
+    """
+    if native_currency:
+        df["amount"] = df.apply(
+            lambda r: convert_currency(r["amount"], r["period"], native_currency, display_currency), axis=1,
+        )   
+    else:
+        df["amount"] = df.apply(
+            lambda r: convert_currency(r["amount"], r["period"], r['currency'], display_currency), axis=1,
+        )   
     return df
 
-def currency(amount:float, currency:str, accuracy=2):
+def as_currency(amount:float, currency:str, accuracy=2):
     """Takes a float and a currency and returns the float in
     $x,xxx.xx or ($x,xxx.xx) format ($ being an example symbol)
     """

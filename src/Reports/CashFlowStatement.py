@@ -5,20 +5,16 @@ if __name__ == "__main__":
     import sys, os
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from pandas import DataFrame, concat, to_numeric, Series
-from numpy import sum
-import numpy as np
-from Alias import alias
+from pandas import DataFrame, concat, to_numeric
 from numpy import nan
-from datetime import date, timedelta, datetime
 from API_Clients.ClaudeClient import ask
-from Currency import convert_dataframe, currency, convert_currency, uncurrency
-from Reports.PDF_Creator import buildPDF, view_story
+from Currency import convert_dataframe, as_currency, convert_currency
+from Reports.PDF_Creator import buildPDF
 from Styles import COLORS, text_colors, red_print, months
 import QueryHandler as q
 from concurrent.futures import ThreadPoolExecutor
 
-def activity_summary(category_summary, subsidiaries, start_date, end_date, native_currency, display_currency, convert):
+def activity_summary(category_summary, subsidiaries, start_date, end_date, display_currency, convert):
     closing_cash = {}
     summary = DataFrame(index=["Operating Activities", 
                             "Investing Activities", 
@@ -28,42 +24,74 @@ def activity_summary(category_summary, subsidiaries, start_date, end_date, nativ
                             "Effects of FX on Cash", 
                             "TOTAL CASH AT END OF PERIOD"], 
                     columns=subsidiaries)
-    for subsidiary in subsidiaries:
-        data = q.get_cash(start_date, end_date, subsidiaries[subsidiary])[0]
-        if convert:
-            data["opening_cash"] = convert_currency(data["opening_cash"], start_date, native_currency, display_currency)
-            data["closing_cash"] = convert_currency(data["closing_cash"], end_date, native_currency, display_currency)
-        df = DataFrame(index=["Operating Activities", 
-                            "Investing Activities", 
-                            "Financing Activities", 
-                            "Total Change in Cash", 
-                            "Cash at Period Start", 
-                            "Effects of FX on Cash", 
-                            "TOTAL CASH AT END OF PERIOD"], 
-                    columns=["amount"])
-        # category_summary[subsidiary] = category_summary[subsidiary].map(uncurrency, currency="$")
-        df.loc["Operating Activities"] = category_summary.loc["TOTAL OPERATING ACTIVITIES", subsidiary]
-        df.loc["Investing Activities"] = category_summary.loc["TOTAL INVESTING ACTIVITIES", subsidiary]
-        df.loc["Financing Activities"] = category_summary.loc["TOTAL FINANCING ACTIVITIES", subsidiary]
-        df.astype(float)
-        df.loc["Total Change in Cash"] = df.loc[["Operating Activities", 
-                                             "Investing Activities", 
-                                             "Financing Activities"], ["amount"]].sum()
-        df.loc["Cash at Period Start"] = data["opening_cash"]
-        df.loc["Effects of FX on Cash"] = float(data["closing_cash"]) - float(data["opening_cash"]) - df.loc["Total Change in Cash"]
-        df.loc["TOTAL CASH AT END OF PERIOD"] = data["closing_cash"]
 
-        # df["amount"] = df["amount"].map(currency, currency="$")
-        # df = df.fillna("-")
-        summary[subsidiary] = df
-        closing_cash[subsidiary] = data["closing_cash"]
+    data = q.get_cash(start_date, end_date, subsidiaries)
+
+    for subsidiary in subsidiaries:
+        data_store = {}
+
+        for item in data:                                              # For each item, if it is in the subsidiary
+            if item[subsidiary.replace(" ", "").lower()] == 'True':
+
+                currency  = item["currency"]
+                category  = item["category"]
+                amount    = item["amount"]
+
+                if currency in data_store.keys():                       # if the currency already exists in the dict
+                    data_store[currency][category] += float(amount)     # add the amount to the dictionary
+                else:                                                   # otherwise create the currency
+                    data_store[currency] =  {"opening_cash": 0, "net_change": 0}
+                    data_store[currency][category] += float(amount)     # then add it to the dictionary
+
+        converted = {"Opening Cash": 0, "Closing Cash": 0}
+
+        
+        for currency in data_store.keys():
+            opening = data_store[currency]["opening_cash"]
+            closing = data_store[currency]["opening_cash"] + data_store[currency]["net_change"]
+            if converted:
+                converted["Opening Cash"] += convert_currency(opening, start_date, currency, display_currency)
+                converted["Closing Cash"] += convert_currency(closing, end_date,   currency, display_currency)
+            else:
+                converted["Opening Cash"] += opening
+                converted["Closing Cash"] += closing
+
+        subsidiary_sum = {"Operating Activities"        :0, 
+                          "Investing Activities"        :0, 
+                          "Financing Activities"        :0, 
+                          "Total Change in Cash"        :0, 
+                          "Cash at Period Start"        :0, 
+                          "Effects of FX on Cash"       :0, 
+                          "TOTAL CASH AT END OF PERIOD" :0}
+
+        # Load activity data from category summary dataframe
+        subsidiary_sum["Operating Activities"]        = category_summary.loc["TOTAL OPERATING ACTIVITIES", subsidiary]
+        subsidiary_sum["Investing Activities"]        = category_summary.loc["TOTAL INVESTING ACTIVITIES", subsidiary]
+        subsidiary_sum["Financing Activities"]        = category_summary.loc["TOTAL FINANCING ACTIVITIES", subsidiary]
+    
+        # Calculate total of activity data
+        subsidiary_sum["Total Change in Cash"]        = (subsidiary_sum["Operating Activities"] +
+                                                        subsidiary_sum["Investing Activities"] +
+                                                        subsidiary_sum["Financing Activities"])
+        
+        # Load start and end data from earlier in the function
+        subsidiary_sum["Cash at Period Start"]        = converted["Opening Cash"]
+        subsidiary_sum["TOTAL CASH AT END OF PERIOD"] = converted["Closing Cash"]
+
+        # Calculate effects of foreign exchange rate on the final converted number from the per-period converted amount
+        subsidiary_sum["Effects of FX on Cash"]      = (subsidiary_sum["TOTAL CASH AT END OF PERIOD"] - 
+                                                        subsidiary_sum["Cash at Period Start"] - 
+                                                        subsidiary_sum["Total Change in Cash"])
+        
+        # Load dictionary into the dataframe's column titled by the subsidiary
+        summary[subsidiary] = subsidiary_sum
+        closing_cash[subsidiary] = converted["Closing Cash"] # Needed for forecasting
     summary.insert(0,"category", summary.index)
     return summary, closing_cash
     
 
 def build_table(start_date:str, end_date:str, subsidiaries:list, 
-                native_currency:str, display_currency:str, 
-                forecasted_months:int, convert=False):
+                display_currency:str, forecasted_months:int, convert=False):
     """
     Creates a concatenated table of operating, investing, and financing activity for the specified period, converting currencies in the process if desired.
 
@@ -105,14 +133,12 @@ def build_table(start_date:str, end_date:str, subsidiaries:list,
     def operating_activities(subsidiary_data_agg : DataFrame):
         is_operating = subsidiary_data_agg.index.isin(operating_accounts)
         operating_data = DataFrame(subsidiary_data_agg[is_operating][["amount"]])
-        print(type(operating_data))
         
         # Creates Sales Tax Payables row from Tax on Purchases and Tax on Sales
         purchase_tax = operating_data.loc["Tax on Purchases"]["amount"]
         sales_tax = operating_data.loc["Tax on Sales"]["amount"]
         operating_data = concat([operating_data, DataFrame({"amount":purchase_tax + sales_tax}, 
                                                            index=["Sales Tax Payable"])])
-        print(type(operating_data))
 
         operating_data = operating_data.reindex(["Net Income", "Accounts Receivable", 
                                                    "Pledges Receivable", "Grants Receivable", 
@@ -153,10 +179,10 @@ def build_table(start_date:str, end_date:str, subsidiaries:list,
 
         return finance_data, average_month
         
-    
+    print(df)
     for subsidiary in subsidiaries:
         subsidiary_match = df[subsidiary.replace(" ", "").lower()] == "True"
-        subsidiary_data = df[subsidiary_match][['amount', 'account', 'period']]
+        subsidiary_data = df[subsidiary_match][['amount', 'account', 'period', 'currency']]
 
         net_df = net_df.rename(columns={'category':'account'})
         subsidiary_match = net_df[subsidiary.replace(" ", "").lower()] == "True"
@@ -166,7 +192,7 @@ def build_table(start_date:str, end_date:str, subsidiaries:list,
         
         subsidiary_data["amount"] = to_numeric(subsidiary_data["amount"])
         if convert:
-            subsidiary_data = convert_dataframe(subsidiary_data, native_currency, display_currency)
+            subsidiary_data = convert_dataframe(subsidiary_data, display_currency=display_currency)
         subsidiary_data_agg = subsidiary_data.groupby("account", as_index=True).agg(amount=("amount", 'sum'))
 
         average_month[subsidiary] = {}
@@ -203,7 +229,7 @@ def forecast(average_months: dict, start_date, growth = 0.02, months = 6):
     
         forecast = forecast.rename(columns={0: "period"})
         forecast = forecast.set_index("period", drop=False)
-        # forecast = forecast.map(currency, currency="$")
+        # forecast = forecast.map(as_currency, currency="$")
         
         forecasts[subsidiary] = forecast
     return forecasts
@@ -242,15 +268,14 @@ def generate_quote(summary, categories, forecast, growth, months, display_curren
 def format_df(df):
     for column in df:
         if column != "category" and column != "period":
-            df[column] = df[column].map(currency, currency="$")
+            df[column] = df[column].map(as_currency, currency="$")
     df = df.fillna("-")
     return df
 
 def main(start_date:list = ["1","1","2026"], 
          end_date:list = ["30","6","2026"],
          subsidiaries:list = ["Consolidated", "Subsidiary 1", "Subsidiary 2"],
-         native_currency="GBP",
-         display_currency="EUR",
+         display_currency="EUR ($)",
          convert = True,
          growth = 0.02,
          forecasted_months = 6,
@@ -265,21 +290,17 @@ def main(start_date:list = ["1","1","2026"],
     
     average_months = {x:{} for x in subsidiaries}
 
-    kwargs = {"native_currency": native_currency, "display_currency": 
-              display_currency, "subsidiaries": subsidiary_ids, "start_date":start,
-              "end_date":end, "convert":convert, "forecasted_months": forecasted_months}
+    kwargs = {"display_currency": display_currency, "subsidiaries": subsidiary_ids, 
+              "start_date":start, "end_date":end, "convert":convert}
 
 
-    operating = build_table(**kwargs)
+    operating = build_table(forecasted_months=forecasted_months, **kwargs)
 
     category_detail = operating[0]
     average_months  = operating[1]
 
     category_detail.insert(loc=0, column="category", value=category_detail.index)
     red_print(category_detail, text_colors['BLUE'])
-
-
-    del kwargs["forecasted_months"]
 
     summary, close = activity_summary(category_detail.copy(), **kwargs)
 

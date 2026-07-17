@@ -47,3 +47,8 @@ def hcTimeTrial(reps = 10):
         times._set_value(i, a)
     print(times.describe())
     print(times.to_string())
+
+
+
+dict = {"a": 1, "b":2}
+print(*[dict[item] for item in dict])
