@@ -249,15 +249,15 @@ def format_df(df):
 def main(start_date:list = ["1","1","2026"], 
          end_date:list = ["30","6","2026"],
          subsidiaries:list = ["Consolidated", "Subsidiary 1", "Subsidiary 2"],
-         native_currency="GBP",
          display_currency="EUR",
          convert = True,
-         growth = 0.02,
+         growth = 2,
          forecasted_months = 6,
          toggle_ai = False,
-         toggle_forecast = True):
+         toggle_forecast = True,
+         toggle_save_data = False):
     
-    
+    growth = float(growth) / 100
     start = f"{start_date[0]}/{start_date[1]}/{start_date[2]}"
     end = f"{end_date[0]}/{end_date[1]}/{end_date[2]}"
 
@@ -265,8 +265,7 @@ def main(start_date:list = ["1","1","2026"],
     
     average_months = {x:{} for x in subsidiaries}
 
-    kwargs = {"native_currency": native_currency, "display_currency": 
-              display_currency, "subsidiaries": subsidiary_ids, "start_date":start,
+    kwargs = {"display_currency": display_currency, "subsidiaries": subsidiary_ids, "start_date":start,
               "end_date":end, "convert":convert, "forecasted_months": forecasted_months}
 
 
