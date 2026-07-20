@@ -28,7 +28,7 @@ months = ["err", "January", "February", "March", "April", "June", "July", "Augus
 
 BASE_FONT = "Proxima Nova"   # Default font family used throughout the UI
 
-def currency(amount, currency:str, accuracy=2):
+def as_currency(amount, currency:str, accuracy=2):
     """Takes a float and a currency and returns the float in
     $x,xxx.xx or ($x,xxx.xx) format ($ being an example symbol)
     """

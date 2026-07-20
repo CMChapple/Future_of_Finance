@@ -18,18 +18,17 @@ if __name__ == "__main__":
 # External imports
 import pandas as pd
 from concurrent.futures import ThreadPoolExecutor
-import time
 # Local imports
 from API_Clients.ClaudeClient import ask
 from Reports.ExcelCreator import write_df
-from Reports.PDF_Creator import buildPDF
-from Styles import COLORS, currency, percentage
+from Reports.PDF_Creator import buildPDF, view_story
+from Styles import COLORS, percentage, red_print
 from Alias import alias
 import QueryHandler as q
-from Currency import convert_dataframe, convert_currency
+from Currency import convert_dataframe, convert_currency, as_currency
 
 
-def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsidiary:str, native_currency=None, convert=True, toggle_ai=False, save_data=True):
+def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsidiaries:list, native_currency=None, convert=True, toggle_ai=False, save_data=True):
     """
     Makes SQL Calls to gather information and prepares 
     it for pdf display, then calls Anthropic to make insights.
@@ -63,7 +62,32 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
         native_currency = display_currency
         convert = False                                 # Disable conversion to avoid unnecessary rounding errors
 
-    subsidiary_id = q.getSubsidiary([subsidiary])[subsidiary]
+    subsidiary_ids = q.getSubsidiary(subsidiaries)
+
+
+    def split_dict(data, by, subsidiary, template = None, index = None):
+        data_store = {item:0 for item in template} if template else {}
+        for item in data:
+            if item[subsidiary.replace(" ", "").lower()] == 'True':
+                currency = item["currency"]
+                category = item[by]
+                period = item["period"]
+                amount = item["amount"]
+
+                amount = convert_currency(amount, period, currency, display_currency) if convert else amount
+                
+                if not index:
+                    if category in data_store.keys():
+                        data_store[category] += amount
+                    else:
+                        data_store[category] = amount
+                else:
+                    if category in data_store.keys():
+                        data_store[category]["amount"] += amount
+                    else:
+                        data_store[category] = {"amount": amount, **{column: item[column] for column in index}}
+        return data_store
+
 
     def callQueries():
         """
@@ -76,7 +100,7 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
         :rtype: tuple
         """
 
-        kwargs = {"end_date":as_of, "subsidiary_id":subsidiary_id}
+        kwargs = {"end_date":as_of, "subsidiaries":subsidiary_ids}
 
         # All queries are executed simultaneously to reduce impact of the overhead time cost of API calls
         with ThreadPoolExecutor(max_workers=4) as ex:
@@ -87,12 +111,12 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
                                     **kwargs)
             
             f_netincome = ex.submit(q.getCategories, categories=["Net Income"], 
-                                    start_date=fyDate, group_by="ap.enddate", **kwargs)
+                                    start_date=fyDate, **kwargs)
             
             f_retained  = ex.submit(q.getCategories, categories=["Retained Earnings"], 
-                                    start_date=fyDate, group_by="ap.enddate",**kwargs)
+                                    start_date=fyDate, **kwargs)
             
-            f_cats      = ex.submit(q.getSignificantAccounts, as_of, fyDate, subsidiary_id, 10)
+            f_cats      = ex.submit(q.getSignificantAccounts, end_date=as_of, start_date=fyDate,            subsidiaries=subsidiary_ids, head=1000)
 
         # Compiles the results of the queries into their respective lists
         summary =  f_summary.result()    # The position summary without the net or retained income
@@ -110,38 +134,28 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
 
         :rtype: DataFrame  
         """
-
-        df = pd.DataFrame(data=summary)             # Loads position summary data from callQueries method
-        df["amount"] = pd.to_numeric(df["amount"])  # Converts string amounts to numerical values
-
-            
-        if convert:                                 # Only executes if the user has requested a conversion
-            df = convert_dataframe(df, native_currency, display_currency)
-
-        # Sums amounts by categories, eliminating periods
-        df = df.groupby("category", as_index=False).agg(amount=("amount", 'sum'))
-
-
-        # Sets the index to a complete list of categories, filling 0s to ensure complete data
-        df = (df.set_index('category').reindex(["Current Assets", "Fixed Assets", "Other Assets", 
-                                                "Current Liabilities", "Long-Term Liabilities", 
-                                                "Retained Earnings", "Net Income"], fill_value=0)).reset_index()
+        all_categories = ["Current Assets", "Fixed Assets", "Other Assets", 
+                          "Total Assets", "Current Liabilities", "Long-Term Liabilities", 
+                          "Total Liabilities", "Retained Earnings", "Net Income", "Total Equity"]
         
-        # Adds category totals by stitching together given and calculated rows
-        totals = pd.DataFrame(data = [
-                {"category": "Total Assets", "amount": sum(df.iloc[0:3]["amount"])},
-                {"category": "Total Liabilities", "amount": sum(df.iloc[3:5]["amount"])},
-                {"category": "Total Equity", "amount": sum(df.iloc[5:]["amount"])}], )
-        df = pd.concat([df.iloc[:3], totals.iloc[0:1], 
-                        df.iloc[3:5], totals.iloc[1:2], 
-                        df.iloc[5:], totals.iloc[2:3]]).reset_index(drop=True)
-         # Sets index making it easier to parse, does not drop category column as it is needed
-        df = df.set_index(df["category"])
+        df = pd.DataFrame()
+
+        for subsidiary in subsidiaries:
+            data_store = split_dict(summary, "category", template=all_categories, subsidiary=subsidiary)
+
+            data_store["Total Assets"]      = (data_store["Current Assets"] + 
+                                               data_store["Fixed Assets"] + 
+                                               data_store["Other Assets"])
+            data_store["Total Liabilities"] = data_store["Current Liabilities"] + data_store["Long-Term Liabilities"]
+            data_store["Total Equity"]      = data_store["Net Income"] + data_store["Retained Earnings"]
+
+            df[subsidiary] = data_store
        
+        df.insert(0, "category", df.index)
         return df
     
-    #TODO needs more comments (and methods below)
-    def buildSignificanceDF(threshold=0.2):
+
+    def buildSignificanceDF(accounts, subsidiaries, threshold=0.2):
         """ Builds a DataFrame containing significant accounts, defined by consisting of <threshold>% of their respective category. Receives the top N accounts from query handler then computes their respective percentage, and formats the amount, truncating any account that does not score above the threshold value.
 
         :param threshold: The percentage amount (in decimal) of how large the account must be with respect to its category to be inlcuded as a significant account. Defaults to 20% (0.2).
@@ -150,51 +164,42 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
         :returns: Consists of columns "account" (as 'account_name' in alias), "category" (from the position summary categories), "percentage" (as xx.xx%), and "amount" (as $xxx,xxx.xx).
         """
 
-        account = 0         # The itterator variable
-        while account < len(accounts): 
-            
-            category = accounts[account]["category"]
-            amount = float(accounts[account]["amount"])
-            if convert:
-                    amount = convert_currency(amount, as_of, native_currency, display_currency)
+        dfs = {}
+        for subsidiary in subsidiaries:
+            remove = []
+            data_store = split_dict(accounts, "account", subsidiary, index=["category"])
 
-            if position_summary.loc[category, "amount"]:
-                # ratio now uses converted numerator vs converted denominator
-                accounts[account]["percentage"] = float(amount) / float(position_summary.loc[category, "amount"])
-            else:
-                accounts[account]["percentage"] = 0
+            for item in data_store.keys():
+                category_total = position_summary.loc[data_store[item]["category"], subsidiary]
+                data_store[item]["percentage"] = data_store[item]["amount"] / category_total
+                if abs(data_store[item]["percentage"]) < threshold:
+                    remove += [item]
+                else:
+                    data_store[item]["percentage"] = percentage(data_store[item]["percentage"])
+            for item in remove:
+                del data_store[item]
+            dfs[subsidiary] = pd.DataFrame.from_dict(data=data_store, orient="index")
+            dfs[subsidiary].insert(0, "account", dfs[subsidiary].index)
+            dfs[subsidiary] = dfs[subsidiary].iloc[:,[0,2,3,1]]
 
-            # If the account fails to meet the threshold then remove it from the list
-            if accounts[account]["percentage"] < threshold:
-                accounts.pop(account)
-                continue
-            
-            # Format percentage and amount using Styles.py methods
-            accounts[account]["percentage"] = percentage(accounts[account]["percentage"])
-            accounts[account]["amount"] = currency(amount, symbol)
-            # Next itteration
-            account += 1
-    
-        # Creates a dataframe and reorders the columns for better appearance
-        df = pd.DataFrame(data=accounts)
-        df = df.iloc[:,[0,2,3,1]]
-        return df
+        
+        return dfs
     
     def isBalanced():
         """
         Reports if the balance sheet makes mathmatical sense. A tell if there are numbers missing from the report
         """
-        balanced = currencyTotalAssets == currency(total_liabilities + total_equity, symbol)
+        balanced = currencyTotalAssets == as_currency(total_liabilities + total_equity, symbol)
         if balanced:
             balance_script = f"Your <b>Assets</b> ({currencyTotalAssets}) are equal to your <b>Liabilities</b> ({curLia}) plus your <b>Equity</b> ({curEqu})."
             balance_text = "<b>The report balanced.</b>"
             verdict_color = "#009130"
         else:
-            balance_script = f"Your <b>Assets</b> ({currencyTotalAssets}) are <b>not equal</b> to your <b>Liabilities</b> ({curLia}) plus your <b>Equity</b> ({curEqu}) by {currency(currencyTotalAssets - (total_liabilities + total_equity, symbol))}."
+            balance_script = f"Your <b>Assets</b> ({currencyTotalAssets}) are <b>not equal</b> to your <b>Liabilities</b> ({curLia}) plus your <b>Equity</b> ({curEqu}) by {as_currency(total_assets - (total_liabilities + total_equity), symbol)}."
             balance_text = "<b>The report is imbalanced.</b>"
             verdict_color = "#D10000"
 
-        ratio = current_assets / current_liabilities
+        ratio = f"{current_assets / current_liabilities:.2f}" if current_liabilities != 0 else as_currency(current_assets, symbol) + " : 0"
 
         return balance_script, balance_text, verdict_color, ratio
 
@@ -229,47 +234,48 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
     # Gather DataFrames from SuiteQL and format them to match desired output
     summary, accounts = callQueries()
     position_summary = buildSummaryDF()
-    significant_accounts = buildSignificanceDF()
+    significant_accounts = buildSignificanceDF(accounts, subsidiary_ids, 0.20)
 
-    print(position_summary)
-    print(significant_accounts)
-
-    current_assets       = float(position_summary.loc["Current Assets", "amount"])
-    current_liabilities  = float(position_summary.loc["Current Liabilities", "amount"])
-    total_assets         = float(position_summary.loc["Total Assets", "amount"])
-    total_liabilities    = float(position_summary.loc["Total Liabilities", "amount"])
-    total_equity         = float(position_summary.loc["Total Equity", "amount"])
-
-    currencyTotalAssets  = currency(total_assets, symbol)
-    curLia               = currency(total_liabilities, symbol)
-    curEqu               = currency(total_equity, symbol)
     
-    balance_script, balance_text, verdict_color, ratio = isBalanced()
-    position_summary["amount"] = position_summary["amount"].map(currency, currency=symbol)
+    print(subsidiary_ids)
+    health_check = {}
+    for subsidiary in subsidiaries:
+        current_assets       = float(position_summary.loc["Current Assets",     subsidiary])
+        current_liabilities  = float(position_summary.loc["Current Liabilities",subsidiary])
+        total_assets         = float(position_summary.loc["Total Assets",       subsidiary])
+        total_liabilities    = float(position_summary.loc["Total Liabilities",  subsidiary])
+        total_equity         = float(position_summary.loc["Total Equity",       subsidiary])
+
+        currencyTotalAssets  = as_currency(total_assets,        symbol)
+        curLia               = as_currency(total_liabilities,   symbol)
+        curEqu               = as_currency(total_equity,        symbol)
+        ratio = f"{current_assets / current_liabilities:.2f}" if current_liabilities != 0 else as_currency(current_assets, symbol) + " : 0"
+        
+        position_summary[subsidiary] = position_summary[subsidiary].map(as_currency, currency=symbol)
+        health_check[subsidiary] = [subsidiary,
+                                    [f"Current Ratio: {ratio}",[
+                                        f"<i>Current Ratio = Current Assets ÷ Current Liabilities = {as_currency(current_assets, symbol)} ÷ {as_currency(current_liabilities, symbol)}</i>",
+                                        significant_accounts[subsidiary]]]]
+        
+    print(health_check)
 
 
     story = [
-        f'<font color="{COLORS["fgc"]}">Financial Report: {subsidiary}</font>',
+        f'<font color="{COLORS["fgc"]}">Financial Report: {", ".join(subsidiaries)}</font>',
         [
             f"As of {as_of} | Currency: {display_currency}",
             [
-                "Position Summary",
+                "Section 1: Position Summary",
                 [[[
                     position_summary,
-                    "<i>Currencies are converted using the European Central Bank's conversions</i>",
-                    balance_script + f'<font color="{verdict_color}">{balance_text}</font>'
+                    "<i>Currencies are converted using the European Central Bank's conversions</i>"
                 ]]],
-                "Health Check",
-                [
-                    f"Current Ratio: {ratio:.2f}",
-                    [[
-                        f"<i>Current Ratio = Current Assets ÷ Current Liabilities = {currency(current_assets, symbol)} ÷ {currency(current_liabilities, symbol)}</i>",
-                        significant_accounts,
-                    ]]
-                ],
+                "Section 2: Health Check (Per Subsidiary)", *[health_check[subsidiary] for subsidiary in health_check]
             ]
         ]
     ]
+
+    view_story(story)
     
     with ThreadPoolExecutor(max_workers=4) as ex:
         if toggle_ai:
@@ -278,34 +284,35 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
             categories = ex.submit(q.getCategories, categories=["Current Assets", "Fixed Assets", 
                                      "Other Assets", "Current Liabilities", 
                                      "Long-Term Liabilities"], end_date=as_of,
-                                    subsidiary_id=subsidiary_id, group_by=None,)
+                                    subsidiaries=subsidiary_ids, group_by=None,)
             income = ex.submit(q.getCategories, categories=["Net Income"], end_date=as_of,
-                                    start_date=fyDate, subsidiary_id=subsidiary_id, group_by=None,)
-            earnings = ex.submit(q.getCategories, categories=["Retained Earnings"], end_date=as_of,
-                                    start_date=fyDate, subsidiary_id=subsidiary_id, group_by=None,)
+                                start_date=fyDate, subsidiaries=subsidiary_ids, group_by=None,)
+            earnings = ex.submit(q.getCategories, categories=["Retained Earnings"], 
+                                 end_date=as_of, start_date=fyDate, subsidiaries=subsidiary_ids, group_by=None,)
 
     if toggle_ai:
         story[1][1] += ["Insights", [[[claude.result()]]]]
     if save_data:
         df = pd.DataFrame(data=categories.result() + income.result() + earnings.result())
-        write_df(df, ["category", "accountsearchdisplayname"], sheet="Position Summary", path=directory+"/HealthCheck.xlsx")
+        write_df(df, ["category", "accountsearchdisplayname"], sheet="Position Summary", 
+                 path= "." + directory + "/HealthCheck.xlsx")
 
     buildPDF(story, path=f"{directory}HealthCheck.pdf")
 
 if __name__ == "__main__":
 
     test_date = "30-6-2026"
+    fiscal_year = "01-01-2026"
     as_of = test_date.split("-")
+    fiscal_year = fiscal_year.split("-")
 
-    if int(as_of[1]) >= int(alias["fiscal_month"]):
-        fiscal_year = as_of[2]
-    else:
-        fiscal_year = str(int(as_of[2])-1)
     
 
-    main(as_of=          ["30", as_of[1], as_of[2]], 
-         display_currency=  "GBP ()" , 
-         fiscal_year=            [alias["fiscal_day"], alias["fiscal_month"], fiscal_year], 
-         directory=     ".", 
-         subsidiary=    "Consolidated",
-         native_currency= "GBP")
+    main(as_of=             [as_of[0], as_of[1], as_of[2]], 
+         display_currency=  "GBP ($)" ,
+         fiscal_year=       [fiscal_year[0], fiscal_year[1], fiscal_year[2]], 
+         directory=         "", 
+         subsidiaries=      ["Consolidated", "Subsidiary 1"],
+         native_currency=   "GBP",
+         toggle_ai=         False,
+         save_data=         True)

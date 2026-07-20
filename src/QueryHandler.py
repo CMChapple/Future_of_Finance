@@ -1,5 +1,6 @@
 from API_Clients.NetSuiteClient import query
 from Alias import alias
+from Styles import red_print
 
 category_search = {
     "Current Assets" : f"a.{alias['acc-type']} IN ({alias['bank']},{alias['accounts_receivable']},{alias['other_current_assets']},{alias['unbilled_receivable']})",
@@ -47,9 +48,9 @@ def join_table(tables:list):
         
     if "transaction line" in tables or "tl" in tables:
         joined += f"""        
-        INNER JOIN {alias['trans-line_table']} AS tl
-            ON tal.{alias['tal-transaction']} = tl.{alias['trans-line_transaction']}
-            AND tal.{alias['tal-trans-line']} = tl.{alias['trans-line_id']}"""
+        INNER JOIN {alias['trans_line-table']} AS tl
+            ON tal.{alias['tal-transaction']} = tl.{alias['trans_line-transaction']}
+            AND tal.{alias['tal-trans-line']} = tl.{alias['trans_line-id']}"""
         
     if "accounting period" in tables or "ap" in tables:
         joined += f"""        
@@ -82,7 +83,7 @@ def search_builder(start_date:str=None, end_date:str=None, subsidiary_ids:str=No
     """
     end_date = f"AND {alias["trans-date"]} <= TO_DATE('{end_date}','DD/MM/YYYY')" if end_date else ""
     start_date = f"AND {alias["trans-date"]} >= TO_DATE('{start_date}','DD/MM/YYYY')" if start_date else ""
-    subsidiary_search = f"AND tl.{alias['trans-line_subsidiary']} IN ('{subsidiary_ids}')" if subsidiary_ids and subsidiary_ids != "" else ""
+    subsidiary_search = f"AND tl.{alias['trans_line-subsidiary']} IN ('{subsidiary_ids}')" if subsidiary_ids and subsidiary_ids != "" else ""
 
     search = f"""tal.{alias["tal-posting"]} = 'T'
         {end_date}
@@ -101,9 +102,9 @@ def subsidiary_grouping(subsidiaries):
             grouping += ["'True' AS consolidated"]
             subs += ['consolidated']
         else:
-            grouping +=[f"\n                 CASE WHEN tl.{alias["trans-line_subsidiary"]} = {subsidiary_id} THEN 'True' END AS {subsidiary}"]
+            grouping +=[f"\n                 CASE WHEN tl.{alias["trans_line-subsidiary"]} = {subsidiary_id} THEN 'True' ELSE 'False' END AS {subsidiary}"]
             subs += {subsidiary}
-    return ",".join(grouping), ",".join(subs)
+    return ", ".join(grouping), ", ".join(subs)
 
 def getSubsidiary(names:list):
     """
@@ -158,11 +159,12 @@ def getCategories(categories: list,
         amount = "amount"
     else:
         select = ""
-        group_by = "GROUP BY " + group_by + ", " + select_names
+        group_by = "GROUP BY " + group_by + ", currency, " + select_names
         amount = "SUM(amount)"
         order_by = ""
 
     net_income, ret_income = False, False
+
     if "Net Income" in categories:
         categories.remove("Net Income")
         net_income = True
@@ -184,8 +186,10 @@ def getCategories(categories: list,
                 (SELECT
                     {classify} AS category,
                     tal.{alias["tal-amount"]} AS amount,
-                    ap.enddate AS period, {select_subsidiaries} {select}
-                FROM {join_table(['a', 't', 'tl', 'ap'])}
+                    ap.enddate AS period, {select_subsidiaries} {select},
+                    c.{alias['cur-symbol']} || ' (' || c.{alias['cur-icon']} || ')'
+                        AS currency,
+                FROM {join_table(['a', 't', 'tl', 'ap', 'c'])}
                 WHERE {search})
             SELECT
                 category,
@@ -194,6 +198,7 @@ def getCategories(categories: list,
                         THEN -1 * {amount}
                     ELSE {amount}
                 END AS amount,
+                currency,
                 period, {select_names}{select}
             FROM classified
             WHERE category IS NOT NULL
@@ -208,17 +213,29 @@ def getCategories(categories: list,
 
     ####################### RETAINED EARNINGS #######################
     if ret_income:
+        search = search_builder()
+        fy_date, as_of = querifyVar(start_date, end_date)
         order_by = order_by.replace("category,", "").replace("category", "")
-        prompt = f"""
-        SELECT 
-            -1 * {amount} AS amount,
-            'Retained Earnings' AS category,
-            ap.enddate AS period, {select_subsidiaries}{select}
-        FROM {join_table(['a', 't', 'tl', 'ap'])}
-        WHERE {search}
+        prompt = f"""WITH query AS (
+            SELECT 
+                'Retained Earnings' AS category,
+                tal.{alias["tal-amount"]} AS amount,
+                c.{alias['cur-symbol']} || ' (' || c.{alias['cur-icon']} || ')'
+                    AS currency,
+                ap.enddate AS period, 
+                {select_subsidiaries}{select}
+            FROM {join_table(['a', 't', 'tl', 'ap', 'c'])}
+            WHERE {search} 
+                AND (({category_search['Retained Earnings']} 
+                    AND t.trandate < {fy_date})
+                OR (a.accttype = 'Equity'
+                    AND t.trandate <= {as_of})))
+        SELECT -1 * {amount} AS amount, category, period, currency, {select_names}{select}
+        FROM query
         {group_by}
         {order_by}
         """
+        print(prompt)
         output += query(prompt)
     
     ####################### NET INCOME #######################
@@ -230,25 +247,29 @@ def getCategories(categories: list,
                 -1 * tal.{alias["tal-amount"]} AS amount,
                 ap.{alias['ap_end']} AS period,
                 'Net Income' AS category,
+                c.{alias['cur-symbol']} || ' (' || c.{alias['cur-icon']} || ')'
+                    AS currency,
                 {select_subsidiaries}
                 {select}
-            FROM {join_table(['a', 't', 'tl', 'ap'])}
+            FROM {join_table(['a', 't', 'tl', 'ap', 'c'])}
             WHERE {search} 
                 AND {category_search["Net Income"]})
         SELECT
             {amount} as amount, 
             period, 
             category, 
+            currency,
             {select_names} {select}
         FROM query
-        {group_by}
+        {group_by}, currency
         {order_by}"""
         output += query(prompt)
     return output
 
-def getSignificantAccounts(date:str, fiscal_year:str, subsidiary_id:str, head:int):
+def getSignificantAccounts(start_date:str, end_date:str, subsidiaries:str, head:int):
 
-    subsidiary_search = f"AND tl.{alias['trans-line_subsidiary']} = {subsidiary_id}" if subsidiary_id else ""
+    search = search_builder(end_date=end_date)
+    select_inner, select_outer = subsidiary_grouping(subsidiaries)
 
     prompt = f"""
     WITH classified AS (
@@ -265,39 +286,36 @@ def getSignificantAccounts(date:str, fiscal_year:str, subsidiary_id:str, head:in
                 WHEN {category_search["Long-Term Liabilities"]}
                     THEN 'Long-Term Liabilities'
                 WHEN {category_search["Net Income"]}
-                    AND t.{alias['trans-date']} >= TO_DATE('{fiscal_year}','DD/MM/YYYY')
+                    AND t.{alias['trans-date']} >= TO_DATE('{start_date}','DD/MM/YYYY')
                     THEN 'Net Income'
                 WHEN {category_search["Net Income"]}
-                    AND t.{alias['trans-date']} <  TO_DATE('{fiscal_year}','DD/MM/YYYY')
+                    AND t.{alias['trans-date']} <  TO_DATE('{start_date}','DD/MM/YYYY')
                     THEN 'Retained Earnings'
                 WHEN a.{alias['acc-type']} = {alias['equity']}
                     THEN 'Retained Earnings'
             END AS category,
             a.{alias['acc-name']} AS account,
-            tal.{alias['tal-amount']} AS amount
-        FROM {join_table(['a', 't', 'tl'])}
-        WHERE tal.{alias['tal-posting']} = 'T'
-            AND t.{alias['trans-date']} <= TO_DATE('{date}','DD/MM/YYYY')
-            {subsidiary_search}
+            tal.{alias['tal-amount']} AS amount,
+            {select_inner},
+            c.{alias['cur-symbol']} || ' (' || c.{alias['cur-icon']} || ')'
+                        AS currency,
+            ap.{alias['ap_end']} as period
+        FROM {join_table(['a', 't', 'tl', 'c', 'ap'])}
+        WHERE {search}
     ),
     aggregated AS (
         SELECT category, account, 
-            ABS(SUM(amount)) AS amount
+            ABS(SUM(amount)) AS amount, currency, period,
+            {select_outer}
         FROM classified
         WHERE category IS NOT NULL
-        GROUP BY category, account
-    ),
-    ranked AS (
-        SELECT category, account, amount,
-            ROW_NUMBER() OVER (PARTITION BY category ORDER BY amount DESC) AS rn
-        FROM aggregated
+        GROUP BY category, account, {select_outer}, currency, period
     )
-    SELECT account, category, amount
-    FROM ranked
-    WHERE rn <= {head}
+    SELECT account, category, amount, {select_outer}, currency, period
+    FROM aggregated
+    WHERE ABS(amount) > 0
     ORDER BY category, amount DESC
     """
-
     return query(prompt)
 
 def get_activities(start_date:str, end_date:str, subsidiaries:str):
@@ -308,12 +326,7 @@ def get_activities(start_date:str, end_date:str, subsidiaries:str):
     search = search_builder(start_date=start_date, end_date=end_date)
     # Inner select defines the name, outer gets it from the query
     select_inner, select_outer = subsidiary_grouping(subsidiaries)
-
-    prompt = f"""
-        WITH query AS (
-            SELECT
-                CASE 
-                    WHEN a.{alias["acc-number"]} IN ({alias["id_accounts_receivable"]})
+    account = f"""                    WHEN a.{alias["acc-number"]} IN ({alias["id_accounts_receivable"]})
                         THEN 'Accounts Receivable'
                     WHEN a.{alias["acc-number"]} IN ({alias["id_pledges_receivable"]})
                         THEN 'Pledges Receivable' 
@@ -333,53 +346,79 @@ def get_activities(start_date:str, end_date:str, subsidiaries:str):
                         THEN 'Fixed Assets'
                     WHEN {category_search['Other Assets']}
                         THEN 'Other Assets'
-                    WHEN a.accttype in ('LongTermLiab')
+                    WHEN a.{alias['acc-type']} in ({alias["long_term_liabilities"]})
                         THEN 'Long-Term Liabilities'
-                    WHEN a.sspecacct in ('OpeningBalEquity') 
+                    WHEN a.{alias['acc-special']} in ({alias['opening_balance']}) 
                         THEN 'Opening Balance / Equity'
-                    WHEN a.accttype in ('Equity')
-                        AND COALESCE(a.sspecacct, '') NOT IN ('OpeningBalEquity', 'RetEarnings')
-                        THEN 'Other Equity'
+                    WHEN a.accttype in ({alias['equity']})
+                        AND COALESCE(a.{alias['acc-special']}, '') NOT IN 
+                        ({alias['opening_balance']}, {alias['retained_earnings']})
+                        THEN 'Other Equity'"""
+
+    prompt = f"""
+        WITH query AS (
+            SELECT
+                CASE {account}
                 END AS account,
                 CASE
                     WHEN a.{alias["acc-number"]} IN ({alias["id_accounts_payable"]})
                         THEN -1 * tal.{alias["tal-amount"]}
                     ELSE -1 * tal.{alias["tal-amount"]} 
-                END AS amount,
+                    END AS amount,
                 ap.{alias['ap_end']} AS period,
+                c.{alias['cur-symbol']} || ' (' || c.{alias['cur-icon']} || ')'
+                    AS currency,
                 {select_inner}
-            FROM {join_table(['a', 't', 'tl', 'ap'])}
+            FROM {join_table(['a', 't', 'tl', 'ap', 'c'])}
             WHERE {search})
         SELECT 
             SUM(amount) AS amount,
             account,
-            period, {select_outer}
+            period, 
+            currency,
+            {select_outer}
         FROM query
         WHERE account IS NOT NULL
-        GROUP BY account, period, {select_outer}
+        GROUP BY account, period, currency, {select_outer}
         """
     return query(prompt)
 
-def get_cash(start_date, end_date, subsidiary_ids):
+def get_cash(start_date, end_date, subsidiaries):
 
-    search = search_builder(end_date=end_date, subsidiary_ids=subsidiary_ids)
+    search = search_builder(end_date=end_date)
     start_date, end_date = querifyVar(start_date, end_date)
+    select_inner, select_outer = subsidiary_grouping(subsidiaries)
 
-    prompt=f"""        SELECT
-            SUM(CASE WHEN ap.enddate <  {start_date}
-                    THEN tal.amount ELSE 0 END) 
-                    AS opening_cash,
-            SUM(CASE WHEN ap.enddate <= {end_date}
-                    THEN tal.amount ELSE 0 END)
-                    AS closing_cash,
-            SUM(CASE WHEN ap.enddate >= TO_DATE('1/1/2026','DD/MM/YYYY')
-                    AND ap.enddate <= TO_DATE('30/6/2026','DD/MM/YYYY')
-                    THEN tal.amount ELSE 0 END)                       AS net_change
-        FROM {join_table(['a', 't', 'tl', 'ap'])}
-        WHERE {search}
-        AND a.accttype = 'Bank'
-    """
+    prompt=f"""
+            WITH query AS (
+                SELECT
+                    CASE 
+                        WHEN t.{alias['trans-date']} <  {start_date}
+                        THEN 'opening_cash'
+                        WHEN t.{alias['trans-date']} <= {end_date}
+                        THEN 'net_change'
+                    END AS category,
+                    c.{alias['cur-symbol']} || ' (' || c.{alias['cur-icon']} || ')'
+                        AS currency,
+                    tal.{alias["tal-amount"]} AS amount,
+                    {select_inner}
+                FROM {join_table(['a', 't', 'tl', 'ap', 'c'])}
+                WHERE {search}
+                    AND a.{alias['acc-type']} IN ({alias['bank']}))
+            SELECT
+                sum(amount) AS amount,
+                category,
+                currency,
+                {select_outer}
+            FROM query
+            GROUP BY
+                category,
+                currency,
+                {select_outer}
+            ORDER BY category"""
     return query(prompt)
 
 if __name__ == "__main__":
-    print("OUT:", get_cash("01/01/2026", "30/06/2026", ""))
+    ""
+
+    

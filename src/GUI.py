@@ -21,6 +21,7 @@ from PIL import Image, ImageTk, ImageDraw
 from Reports.HealthCheck import main as health_check
 from API_Clients.NetSuiteClient import query
 from Styles import COLORS, BASE_FONT
+from Alias import settings
 import QueryHandler as q 
 
 # Directory holding this script, used to build reliable paths to assets.
@@ -132,7 +133,7 @@ def popup(message, title="Notice"):
     messagebox.showinfo(title, message)
 
 
-def make_placeholder_entry(parent, placeholder, width, textvariable=None):
+def make_placeholder_entry(parent, placeholder, width, textvariable=None, is_placeholder=True):
     """A themed Entry that shows greyed placeholder text until focused/filled.
 
     tk.Entry has no native placeholder, so we manage it: the placeholder is
@@ -141,7 +142,7 @@ def make_placeholder_entry(parent, placeholder, width, textvariable=None):
     entry = tk.Entry(parent, textvariable=textvariable, width=width,
                      bg=COLORS["bgc"], fg=COLORS["fgc"],
                      insertbackground=COLORS["fgc"], justify="center")
-    entry.showing_placeholder = True
+    entry.showing_placeholder = is_placeholder
 
     def show_placeholder():
         entry.delete(0, "end")
@@ -167,7 +168,7 @@ def make_placeholder_entry(parent, placeholder, width, textvariable=None):
 
 def health_check_window():
 
-    WIN_W, WIN_H = 600, 500   # Main window dimensions
+    WIN_W, WIN_H = 450, 600   # Main window dimensions
     BORDER_PAD = 10           # Inset of the inner "card" from the window edge
 
     """Open the data-collection window for the NetSuite Health Check script."""
@@ -229,15 +230,15 @@ def health_check_window():
         label.grid(row=row, column=0, sticky="w", padx=(0, GAP), pady=GAP // 2)
         return label
 
-    def date_field(row, day_var, month_var, year_var):
+    def date_field(row, day_var, month_var, year_var, day_value="DD", month_value="MM", year_value="YYYY"):
         """Build day/month/year entry boxes inside column 1 of the row."""
         frame = tk.Frame(form, bg=COLORS["bgc"])
         frame.grid(row=row, column=1, sticky="w", pady=GAP // 2)
-        day_e = make_placeholder_entry(frame, "DD", 5, day_var)
+        day_e = make_placeholder_entry(frame, day_value, 5, day_var, is_placeholder=day_value=="DD")
         day_e.pack(side="left", padx=(0, GAP))
-        month_e = make_placeholder_entry(frame, "MM", 5, month_var)
+        month_e = make_placeholder_entry(frame, month_value, 5, month_var, is_placeholder=month_value=="MM")
         month_e.pack(side="left", padx=(0, GAP))
-        year_e = make_placeholder_entry(frame, "YYYY", 6, year_var)
+        year_e = make_placeholder_entry(frame, year_value, 6, year_var, is_placeholder=year_value=="YYYY")
         year_e.pack(side="left")
         return day_e, month_e, year_e
 
@@ -249,27 +250,67 @@ def health_check_window():
     day_dropdown, month_dropdown, year_dropdown = date_field(0, day_var, month_var, year_var)
 
     #################### Row 1: Fiscal year start ####################
-    fy_day_var = tk.StringVar()
-    fy_month_var = tk.StringVar()
-    fy_year_var = tk.StringVar()
-    grid_label("Fiscal year start:", 1)
-    fy_day_dropdown, fy_month_dropdown, fy_year_dropdown = date_field(
-        1, fy_day_var, fy_month_var, fy_year_var)
+    fy_day_var, fy_month_var, fy_year_var = tk.StringVar(), tk.StringVar(), tk.StringVar()
 
-    ####### Row 2: Subsidiary (populated live from NetSuite) #######
+    default_fy = settings["fiscal_year"].split("/")
+
+    grid_label("Fiscal year start:", 1)
+    
+    fy_day_dropdown, fy_month_dropdown, fy_year_dropdown = date_field(
+        1, fy_day_var, fy_month_var, fy_year_var, *default_fy)
+    
+    fy_day_dropdown.get
+
+    ####### Row 2: Subsidiaries (multi-select, up to four) #######
     subsidiaries = ["Consolidated"]
     subsidiaries += [row["name"] for row in query("SELECT name FROM subsidiary s")]
-    subsidiary_var = tk.StringVar()
-    grid_label("Subsidiary:", 2)
-    subsidiary_dropdown = ttk.Combobox(form, textvariable=subsidiary_var,
-                                       values=subsidiaries, state="readonly",
-                                       style="Finance.TCombobox", width=25)
-    subsidiary_dropdown.set("Select")
-    subsidiary_dropdown.grid(row=2, column=1, sticky="w", pady=GAP // 2)
+
+    MAX_SUBSIDIARIES = 4
+    grid_label("Subsidiaries:", 2)
+    subsidiary_field = tk.Frame(form, bg=COLORS["bgc"])
+    subsidiary_field.grid(row=2, column=1, sticky="w", pady=GAP // 2)
+
+    sub_scroll = tk.Scrollbar(subsidiary_field)
+    sub_scroll.pack(side="right", fill="y")
+    # "extended" allows Cmd/Ctrl- and Shift-click multi-select. exportselection
+    # is off so the highlight persists when focus moves to other widgets.
+    subsidiary_listbox = tk.Listbox(subsidiary_field, selectmode="extended",
+                                    exportselection=False, height=5, width=24,
+                                    bg=COLORS["bgc"], fg=COLORS["fgc"],
+                                    selectbackground=COLORS["fgc"],
+                                    selectforeground=COLORS["bgc"],
+                                    highlightthickness=1,
+                                    highlightbackground=COLORS["fgcd"],
+                                    font=(BASE_FONT, 11),
+                                    yscrollcommand=sub_scroll.set)
+    for name in subsidiaries:
+        subsidiary_listbox.insert("end", name)
+    subsidiary_listbox.pack(side="left")
+    sub_scroll.config(command=subsidiary_listbox.yview)
+
+    # Enforce the cap: if a new pick exceeds MAX_SUBSIDIARIES, revert to the
+    # last valid selection and beep instead of accepting the extra one.
+    subsidiary_listbox.valid_selection = ()
+
+    def limit_subsidiary_selection(event):
+        selection = subsidiary_listbox.curselection()
+        if len(selection) > MAX_SUBSIDIARIES:
+            subsidiary_listbox.selection_clear(0, "end")
+            for index in subsidiary_listbox.valid_selection:
+                subsidiary_listbox.selection_set(index)
+            window.bell()
+        else:
+            subsidiary_listbox.valid_selection = selection
+
+    subsidiary_listbox.bind("<<ListboxSelect>>", limit_subsidiary_selection)
+
+    def selected_subsidiaries():
+        """Return the list of currently-selected subsidiary names."""
+        return [subsidiary_listbox.get(i) for i in subsidiary_listbox.curselection()]
 
     ####### Row 3: Directory (chosen via the native folder picker) #######
-    dir_var = tk.StringVar()
-    dir_display_var = tk.StringVar(value="No folder selected")
+    dir_var = tk.StringVar(value=settings["default_directory"])
+    dir_display_var = tk.StringVar(value=settings["default_directory"])
     grid_label("Directory:", 3)
     dir_field = tk.Frame(form, bg=COLORS["bgc"])
     dir_field.grid(row=3, column=1, sticky="w", pady=GAP // 2)
@@ -385,8 +426,8 @@ def health_check_window():
             return "Please fill in all date fields."
         if currency_dropdown.get() == "Select":
             return "Please select a currency."
-        if subsidiary_dropdown.get() == "Select":
-            return "Please select a subsidiary."
+        if not selected_subsidiaries():
+            return "Please select at least one subsidiary."
         if not dir_var.get():
             return "Please choose an output directory."
 
@@ -421,7 +462,7 @@ def health_check_window():
             currency_dropdown.get(),
             [fy_day_dropdown.get(), fy_month_dropdown.get(), fy_year_dropdown.get()],
             dir_var.get()+"/",
-            subsidiary_dropdown.get(),
+            selected_subsidiaries(),
             native_currency=native_currency_dropdown.get(),
             convert=convert,
             toggle_ai=ai_insights_var.get(),
