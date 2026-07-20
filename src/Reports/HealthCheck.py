@@ -135,8 +135,8 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
         :rtype: DataFrame  
         """
         all_categories = ["Current Assets", "Fixed Assets", "Other Assets", 
-                          "Total Assets", "Current Liabilities", "Long-Term Liabilities", "Total Liabilities",
-                          "Retained Earnings", "Net Income", "Total Equity"]
+                          "Total Assets", "Current Liabilities", "Long-Term Liabilities", 
+                          "Total Liabilities", "Retained Earnings", "Net Income", "Total Equity"]
         
         df = pd.DataFrame()
 
@@ -147,7 +147,7 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
                                                data_store["Fixed Assets"] + 
                                                data_store["Other Assets"])
             data_store["Total Liabilities"] = data_store["Current Liabilities"] + data_store["Long-Term Liabilities"]
-            data_store["Total Equity"]      = data_store["Net Income"] + data_store["Total Equity"]
+            data_store["Total Equity"]      = data_store["Net Income"] + data_store["Retained Earnings"]
 
             df[subsidiary] = data_store
        
@@ -172,7 +172,7 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
             for item in data_store.keys():
                 category_total = position_summary.loc[data_store[item]["category"], subsidiary]
                 data_store[item]["percentage"] = data_store[item]["amount"] / category_total
-                if data_store[item]["percentage"] < threshold:
+                if abs(data_store[item]["percentage"]) < threshold:
                     remove += [item]
                 else:
                     data_store[item]["percentage"] = percentage(data_store[item]["percentage"])
@@ -237,7 +237,7 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
     significant_accounts = buildSignificanceDF(accounts, subsidiary_ids, 0.20)
 
     
-    
+    print(subsidiary_ids)
     health_check = {}
     for subsidiary in subsidiaries:
         current_assets       = float(position_summary.loc["Current Assets",     subsidiary])
@@ -284,17 +284,18 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
             categories = ex.submit(q.getCategories, categories=["Current Assets", "Fixed Assets", 
                                      "Other Assets", "Current Liabilities", 
                                      "Long-Term Liabilities"], end_date=as_of,
-                                    subsidiary_id=subsidiary_id, group_by=None,)
+                                    subsidiaries=subsidiary_ids, group_by=None,)
             income = ex.submit(q.getCategories, categories=["Net Income"], end_date=as_of,
-                                    start_date=fyDate, subsidiary_id=subsidiary_id, group_by=None,)
-            earnings = ex.submit(q.getCategories, categories=["Retained Earnings"], end_date=as_of,
-                                    start_date=fyDate, subsidiary_id=subsidiary_id, group_by=None,)
+                                start_date=fyDate, subsidiaries=subsidiary_ids, group_by=None,)
+            earnings = ex.submit(q.getCategories, categories=["Retained Earnings"], 
+                                 end_date=as_of, start_date=fyDate, subsidiaries=subsidiary_ids, group_by=None,)
 
     if toggle_ai:
         story[1][1] += ["Insights", [[[claude.result()]]]]
     if save_data:
         df = pd.DataFrame(data=categories.result() + income.result() + earnings.result())
-        write_df(df, ["category", "accountsearchdisplayname"], sheet="Position Summary", path=directory+"/HealthCheck.xlsx")
+        write_df(df, ["category", "accountsearchdisplayname"], sheet="Position Summary", 
+                 path= "." + directory + "/HealthCheck.xlsx")
 
     buildPDF(story, path=f"{directory}HealthCheck.pdf")
 
@@ -308,10 +309,10 @@ if __name__ == "__main__":
     
 
     main(as_of=             [as_of[0], as_of[1], as_of[2]], 
-         display_currency=  "GBP ()" , 
+         display_currency=  "GBP ($)" ,
          fiscal_year=       [fiscal_year[0], fiscal_year[1], fiscal_year[2]], 
-         directory=         ".", 
-         subsidiaries=        ["Consolidated", "Subsidiary 1"],
+         directory=         "", 
+         subsidiaries=      ["Consolidated", "Subsidiary 1"],
          native_currency=   "GBP",
-         toggle_ai=False,
-         save_data=False)
+         toggle_ai=         False,
+         save_data=         True)

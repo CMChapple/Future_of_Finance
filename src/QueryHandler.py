@@ -1,5 +1,7 @@
 from API_Clients.NetSuiteClient import query
 from Alias import alias
+from Styles import red_print
+
 category_search = {
     "Current Assets" : f"a.{alias['acc-type']} IN ({alias['bank']},{alias['accounts_receivable']},{alias['other_current_assets']},{alias['unbilled_receivable']})",
 
@@ -211,22 +213,29 @@ def getCategories(categories: list,
 
     ####################### RETAINED EARNINGS #######################
     if ret_income:
+        search = search_builder()
+        fy_date, as_of = querifyVar(start_date, end_date)
         order_by = order_by.replace("category,", "").replace("category", "")
         prompt = f"""WITH query AS (
             SELECT 
-                tal.{alias["tal-amount"]} AS amount,
                 'Retained Earnings' AS category,
-                ap.enddate AS period, 
+                tal.{alias["tal-amount"]} AS amount,
                 c.{alias['cur-symbol']} || ' (' || c.{alias['cur-icon']} || ')'
                     AS currency,
+                ap.enddate AS period, 
                 {select_subsidiaries}{select}
             FROM {join_table(['a', 't', 'tl', 'ap', 'c'])}
-            WHERE {search})
-        SELECT {amount} AS amount, category, period, currency, {select_names}
+            WHERE {search} 
+                AND (({category_search['Retained Earnings']} 
+                    AND t.trandate < {fy_date})
+                OR (a.accttype = 'Equity'
+                    AND t.trandate <= {as_of})))
+        SELECT -1 * {amount} AS amount, category, period, currency, {select_names}{select}
         FROM query
         {group_by}
         {order_by}
         """
+        print(prompt)
         output += query(prompt)
     
     ####################### NET INCOME #######################
@@ -410,4 +419,6 @@ def get_cash(start_date, end_date, subsidiaries):
     return query(prompt)
 
 if __name__ == "__main__":
-    print("OUT:", get_cash("01/01/2026", "30/06/2026", ""))
+    ""
+
+    

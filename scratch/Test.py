@@ -50,5 +50,23 @@ def hcTimeTrial(reps = 10):
 
 
 
-dict = {"a": 1, "b":2}
-print(*[dict[item] for item in dict])
+end_date="30-06-2026"
+start_date= "01-01-2026"
+subsidiary_ids = {"Consolidated": '', "Subsidiary 1": "4"}
+
+output = q.getCategories(categories=["Retained Earnings"], end_date=end_date,
+                        start_date=start_date, subsidiaries=subsidiary_ids, group_by=None)
+df = pd.DataFrame(output)
+df["amount"] = pd.to_numeric(df["amount"])
+print(df)
+print(df["amount"].sum())
+
+output = q.getCategories( categories=["Current Assets", "Fixed Assets", 
+                                     "Other Assets", "Current Liabilities", 
+                                     "Long-Term Liabilities"], end_date=end_date,
+                                    subsidiaries=subsidiary_ids, group_by=None)
+
+df = pd.DataFrame(output)
+df["amount"] = pd.to_numeric(df["amount"])
+print(df)
+print(df["amount"].sum())
