@@ -22,7 +22,8 @@ from Reports.HealthCheck import main as health_check
 from Reports.CashFlowStatement import main as cash_flow
 from API_Clients.NetSuiteClient import query
 from Styles import COLORS, BASE_FONT
-import QueryHandler as q 
+from Alias import settings
+import QueryHandler as q
 
 # Directory holding this script, used to build reliable paths to assets.
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -133,11 +134,12 @@ def popup(message, title="Notice"):
     messagebox.showinfo(title, message)
 
 
-def make_placeholder_entry(parent, placeholder, width, textvariable=None):
+def make_placeholder_entry(parent, placeholder, width, textvariable=None, default=None):
     """A themed Entry that shows greyed placeholder text until focused/filled.
 
     tk.Entry has no native placeholder, so we manage it: the placeholder is
     drawn in the dim fg color and cleared on focus; if left empty, it returns.
+    Pass `default` to pre-fill a real (non-placeholder) value instead.
     """
     entry = tk.Entry(parent, textvariable=textvariable, width=width,
                      bg=COLORS["bgc"], fg=COLORS["fgc"],
@@ -162,8 +164,40 @@ def make_placeholder_entry(parent, placeholder, width, textvariable=None):
 
     entry.bind("<FocusIn>", on_focus_in)
     entry.bind("<FocusOut>", on_focus_out)
-    show_placeholder()
+    if default:
+        # Pre-fill a real value in the normal color (not treated as placeholder).
+        entry.insert(0, default)
+        entry.config(fg=COLORS["fgc"])
+        entry.showing_placeholder = False
+    else:
+        show_placeholder()
     return entry
+
+
+def add_back_button(window, border_pad=10):
+    """Add a 'Back' button (bottom-left) that returns to the main menu."""
+    def go_back():
+        window.destroy()
+        main()
+
+    button = make_button(window, 90, 36, CORNER_RADIUS, "Back", go_back, font_size=10)
+    button.place(relx=0.0, rely=1.0,
+                 x=PAD + border_pad, y=-(PAD + border_pad), anchor="sw")
+    return button
+
+
+def fiscal_year_default():
+    """Return (day, month) from settings' fiscal_year_start, or (None, None)."""
+    raw = settings["fiscal_year"].strip()
+    parts = raw.split("/")
+    if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+        return parts[0], parts[1]
+    return None, None
+
+
+def directory_default():
+    """Return the default output directory from settings, or "" if unset."""
+    return settings["default_directory"].strip()
 
 
 def health_check_window():
@@ -230,15 +264,16 @@ def health_check_window():
         label.grid(row=row, column=0, sticky="w", padx=(0, GAP), pady=GAP // 2)
         return label
 
-    def date_field(row, day_var, month_var, year_var):
-        """Build day/month/year entry boxes inside column 1 of the row."""
+    def date_field(row, day_var, month_var, year_var, defaults=(None, None, None)):
+        """Build day/month/year entry boxes inside column 1 of the row.
+        `defaults` pre-fills (day, month, year) with real values when given."""
         frame = tk.Frame(form, bg=COLORS["bgc"])
         frame.grid(row=row, column=1, sticky="w", pady=GAP // 2)
-        day_e = make_placeholder_entry(frame, "DD", 5, day_var)
+        day_e = make_placeholder_entry(frame, "DD", 5, day_var, default=defaults[0])
         day_e.pack(side="left", padx=(0, GAP))
-        month_e = make_placeholder_entry(frame, "MM", 5, month_var)
+        month_e = make_placeholder_entry(frame, "MM", 5, month_var, default=defaults[1])
         month_e.pack(side="left", padx=(0, GAP))
-        year_e = make_placeholder_entry(frame, "YYYY", 6, year_var)
+        year_e = make_placeholder_entry(frame, "YYYY", 6, year_var, default=defaults[2])
         year_e.pack(side="left")
         return day_e, month_e, year_e
 
@@ -250,12 +285,15 @@ def health_check_window():
     day_dropdown, month_dropdown, year_dropdown = date_field(0, day_var, month_var, year_var)
 
     #################### Row 1: Fiscal year start ####################
+    # Day/month default from settings' fiscal_year_start (year has no default).
+    fy_default_day, fy_default_month = fiscal_year_default()
     fy_day_var = tk.StringVar()
     fy_month_var = tk.StringVar()
     fy_year_var = tk.StringVar()
     grid_label("Fiscal year start:", 1)
     fy_day_dropdown, fy_month_dropdown, fy_year_dropdown = date_field(
-        1, fy_day_var, fy_month_var, fy_year_var)
+        1, fy_day_var, fy_month_var, fy_year_var,
+        defaults=(fy_default_day, fy_default_month, None))
 
     ####### Row 2: Subsidiary (populated live from NetSuite) #######
     subsidiaries = ["Consolidated"]
@@ -301,6 +339,11 @@ def health_check_window():
     dir_display = tk.Label(dir_field, textvariable=dir_display_var, bg=COLORS["bgc"],
                            fg=COLORS["fgc"], font=(BASE_FONT, 10), anchor="w")
     dir_display.pack(side="left")
+
+    # Pre-fill the default output directory from settings (if one is configured).
+    # Setting dir_var fires the trace above, which updates the ellipsized label.
+    if directory_default():
+        dir_var.set(directory_default())
 
     # Shared currency options for both the native and report currency pickers.
     currencies = ["USD ($)", "EUR (\u20AC)", "GBP (\u00A3)", "JPY (\u00A5)", "BGN (\u043B\u0432)", "CYP (\u00A3)", "CZK (K\u010D)", "DKK (kr)", "HUF (Ft)", "PLN (z\u0142)", "RON (lei)", "SEK (kr)", "CHF (Fr)", "ISK (kr)", "NOK (kr)",  "TRY (\u20BA)", "AUD ($)", "BRL (R$)", "CAD ($)", "CNY (\u00A5)", "HKD ($)", "IDR (Rp)", "ILS (\u20AA)", "INR (\u20B9)", "KRW (\u20A9)", "MXN ($)", "MYR (RM)", "NZD ($)", "PHP (\u20B1)", "SGD ($)", "THB (\u0E3F)", "ZAR (R)"]
@@ -438,13 +481,15 @@ def health_check_window():
                                     "Enter", run_health_check)
     healthCheckButton.pack(pady=20)
 
+    add_back_button(window, BORDER_PAD)
+
     window.mainloop()
 
 
 def cash_flow_window():
     """Open the data-collection window for the NetSuite Cash Flow report."""
 
-    WIN_W, WIN_H = 600, 620   # Window dimensions (taller: the subsidiary list adds height)
+    WIN_W, WIN_H = 600, 660   # Window dimensions (taller: subsidiary list + directory row)
     BORDER_PAD = 10           # Inset of the inner "card" from the window edge
     MAX_SUBSIDIARIES = 4
 
@@ -497,25 +542,28 @@ def cash_flow_window():
         label.grid(row=row, column=0, sticky="w", padx=(0, GAP), pady=GAP // 2)
         return label
 
-    def date_field(row, day_var, month_var, year_var):
-        """Build day/month/year entry boxes inside column 1 of the row."""
+    def date_field(row, day_var, month_var, year_var, defaults=(None, None, None)):
+        """Build day/month/year entry boxes inside column 1 of the row.
+        `defaults` pre-fills (day, month, year) with real values when given."""
         frame = tk.Frame(form, bg=COLORS["bgc"])
         frame.grid(row=row, column=1, sticky="w", pady=GAP // 2)
-        day_e = make_placeholder_entry(frame, "DD", 5, day_var)
+        day_e = make_placeholder_entry(frame, "DD", 5, day_var, default=defaults[0])
         day_e.pack(side="left", padx=(0, GAP))
-        month_e = make_placeholder_entry(frame, "MM", 5, month_var)
+        month_e = make_placeholder_entry(frame, "MM", 5, month_var, default=defaults[1])
         month_e.pack(side="left", padx=(0, GAP))
-        year_e = make_placeholder_entry(frame, "YYYY", 6, year_var)
+        year_e = make_placeholder_entry(frame, "YYYY", 6, year_var, default=defaults[2])
         year_e.pack(side="left")
         return day_e, month_e, year_e
 
-    # --- Row 0: Start date (the fiscal-year-style lower bound) ---
+    # --- Row 0: Start date (defaults day/month to the fiscal year start) ---
+    fy_default_day, fy_default_month = fiscal_year_default()
     start_day_var = tk.StringVar()
     start_month_var = tk.StringVar()
     start_year_var = tk.StringVar()
     grid_label("Start date:", 0)
     start_day, start_month, start_year = date_field(
-        0, start_day_var, start_month_var, start_year_var)
+        0, start_day_var, start_month_var, start_year_var,
+        defaults=(fy_default_day, fy_default_month, None))
 
     # --- Row 1: As of date (upper bound) ---
     end_day_var = tk.StringVar()
@@ -570,21 +618,56 @@ def cash_flow_window():
         """Return the list of currently-selected subsidiary names."""
         return [subsidiary_listbox.get(i) for i in subsidiary_listbox.curselection()]
 
-    # --- Row 3: Display currency ---
+    # --- Row 3: Directory (chosen via the native folder picker) ---
+    dir_var = tk.StringVar()
+    dir_display_var = tk.StringVar(value="No folder selected")
+    grid_label("Directory:", 3)
+    dir_field = tk.Frame(form, bg=COLORS["bgc"])
+    dir_field.grid(row=3, column=1, sticky="w", pady=GAP // 2)
+
+    def ellipsize_path(path, max_chars=40):
+        """Trim a long path to its tail, prefixed with an ellipsis (keeps the
+        end, where the chosen folder is most recognizable)."""
+        if len(path) <= max_chars:
+            return path
+        return "…" + path[-(max_chars - 1):]
+
+    def update_dir_display(*_):
+        path = dir_var.get()
+        dir_display_var.set(ellipsize_path(path) if path else "No folder selected")
+
+    dir_var.trace_add("write", update_dir_display)  # keep the label in sync
+
+    def choose_directory():
+        # askdirectory returns "" if the user cancels — keep the prior value then.
+        path = filedialog.askdirectory()
+        if path:
+            dir_var.set(path)
+
+    make_button(dir_field, 90, 28, CORNER_RADIUS // 2, "Browse",
+                choose_directory, font_size=9).pack(side="left", padx=(0, GAP))
+    tk.Label(dir_field, textvariable=dir_display_var, bg=COLORS["bgc"],
+             fg=COLORS["fgc"], font=(BASE_FONT, 10), anchor="w").pack(side="left")
+
+    # Pre-fill the default output directory from settings (if one is configured).
+    if directory_default():
+        dir_var.set(directory_default())
+
+    # --- Row 4: Display currency ---
     currencies = ["USD ($)", "EUR (€)", "GBP (£)", "JPY (¥)", "BGN (лв)", "CYP (£)", "CZK (Kč)", "DKK (kr)", "HUF (Ft)", "PLN (zł)", "RON (lei)", "SEK (kr)", "CHF (Fr)", "ISK (kr)", "NOK (kr)", "TRY (₺)", "AUD ($)", "BRL (R$)", "CAD ($)", "CNY (¥)", "HKD ($)", "IDR (Rp)", "ILS (₪)", "INR (₹)", "KRW (₩)", "MXN ($)", "MYR (RM)", "NZD ($)", "PHP (₱)", "SGD ($)", "THB (฿)", "ZAR (R)"]
     currency_var = tk.StringVar()
-    grid_label("Currency:", 3)
+    grid_label("Currency:", 4)
     currency_dropdown = ttk.Combobox(form, textvariable=currency_var,
                                      values=currencies, state="readonly",
                                      style="Finance.TCombobox", width=12)
     currency_dropdown.set("Select")
-    currency_dropdown.grid(row=3, column=1, sticky="w", pady=GAP // 2)
+    currency_dropdown.grid(row=4, column=1, sticky="w", pady=GAP // 2)
 
-    # --- Row 4: Exchange (convert figures?) ---
+    # --- Row 5: Exchange (convert figures?) ---
     currency_mode_var = tk.StringVar(value="cosmetic")
-    grid_label("Exchange:", 4)
+    grid_label("Exchange:", 5)
     currency_mode_field = tk.Frame(form, bg=COLORS["bgc"])
-    currency_mode_field.grid(row=4, column=1, sticky="w", pady=GAP // 2)
+    currency_mode_field.grid(row=5, column=1, sticky="w", pady=GAP // 2)
     for text, value in (("Ignore", "cosmetic"), ("Calculate", "exchange")):
         tk.Radiobutton(currency_mode_field, text=text, value=value,
                        variable=currency_mode_var,
@@ -594,13 +677,13 @@ def cash_flow_window():
                        activeforeground=COLORS["fgc"],
                        font=(BASE_FONT, 12)).pack(side="left", padx=(0, GAP))
 
-    # --- Row 5: Toggles (AI insights, forecasting, save data) ---
+    # --- Row 6: Toggles (AI insights, forecasting, save data) ---
     ai_insights_var = tk.BooleanVar()
     forecast_var = tk.BooleanVar()
     save_data_var = tk.BooleanVar()
-    grid_label("Options:", 5)
+    grid_label("Options:", 6)
     toggles_field = tk.Frame(form, bg=COLORS["bgc"])
-    toggles_field.grid(row=5, column=1, sticky="w", pady=GAP // 2)
+    toggles_field.grid(row=6, column=1, sticky="w", pady=GAP // 2)
     for text, variable in (("AI Insights", ai_insights_var),
                            ("Forecast", forecast_var),
                            ("Save Data to .xlsx", save_data_var)):
@@ -611,21 +694,21 @@ def cash_flow_window():
                        activeforeground=COLORS["fgc"],
                        font=(BASE_FONT, 12)).pack(side="left", padx=(0, GAP))
 
-    # --- Row 6: Growth assumption (%) ---
+    # --- Row 7: Growth assumption (%) ---
     growth_var = tk.StringVar()
-    grid_label("Growth assumption:", 6)
+    grid_label("Growth assumption:", 7)
     growth_field = tk.Frame(form, bg=COLORS["bgc"])
-    growth_field.grid(row=6, column=1, sticky="w", pady=GAP // 2)
+    growth_field.grid(row=7, column=1, sticky="w", pady=GAP // 2)
     growth_entry = make_placeholder_entry(growth_field, "2", 6, growth_var)
     growth_entry.pack(side="left", padx=(0, GAP))
     tk.Label(growth_field, text="%", bg=COLORS["bgc"], fg=COLORS["fgc"],
              font=(BASE_FONT, 12)).pack(side="left")
 
-    # --- Row 7: Forecast length (months) ---
+    # --- Row 8: Forecast length (months) ---
     months_var = tk.StringVar()
-    grid_label("Forecast months:", 7)
+    grid_label("Forecast months:", 8)
     months_field = tk.Frame(form, bg=COLORS["bgc"])
-    months_field.grid(row=7, column=1, sticky="w", pady=GAP // 2)
+    months_field.grid(row=8, column=1, sticky="w", pady=GAP // 2)
     months_entry = make_placeholder_entry(months_field, "6", 6, months_var)
     months_entry.pack(side="left")
 
@@ -657,6 +740,8 @@ def cash_flow_window():
             return "Please select at least one subsidiary."
         if currency_dropdown.get() == "Select":
             return "Please select a currency."
+        if not dir_var.get():
+            return "Please choose an output directory."
 
         # 2. Dates must be real, and start must be on or before the as-of date.
         message = validate_date(*start, "start")
@@ -694,6 +779,7 @@ def cash_flow_window():
             start_date=[start_day.get(), start_month.get(), start_year.get()],
             end_date=[end_day.get(), end_month.get(), end_year.get()],
             subsidiaries=selected_subsidiaries(),
+            directory=dir_var.get() + "/",
             display_currency=currency_dropdown.get(),
             convert=convert,
             growth=growth_var.get(),
@@ -709,6 +795,8 @@ def cash_flow_window():
     cash_flow_button = make_button(window, 160, 48, CORNER_RADIUS,
                                    "Enter", run_cash_flow)
     cash_flow_button.pack(pady=20)
+
+    add_back_button(window, BORDER_PAD)
 
     window.mainloop()
 
@@ -801,6 +889,8 @@ def options_pane():
     save_button.place(relx=1.0, rely=1.0,
                       x=-(PAD + BORDER_PAD), y=-(PAD + BORDER_PAD),
                       anchor="se")
+
+    add_back_button(window, BORDER_PAD)
 
     load_tab(TABS["General"])  # open on the General tab
     window.mainloop()

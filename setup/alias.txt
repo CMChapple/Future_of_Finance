@@ -7,6 +7,7 @@ acc-name=accountsearchdisplayname
 acc-desc=description
 acc-number=acctnumber
 acc-type=accttype
+acc-special=sspecacct
 
 ### Accounting Period
 accounting_period_table=accountingperiod
@@ -35,10 +36,10 @@ tal-trans-line=transactionline
 tal-account=account
 
 ### Transaction Line
-trans-line_table=transactionline
-trans-line_id=id
-trans-line_subsidiary=subsidiary
-trans-line_transaction=transaction
+trans_line-table=transactionline
+trans_line-id=id
+trans_line-subsidiary=subsidiary
+trans_line-transaction=transaction
 
 ### Subsidiary
 subsidiary=subsidiary
@@ -69,9 +70,11 @@ expense='Expense'
 fixed_assets='FixedAsset'
 income='Income'
 long_term_liabilities='LongTermLiab'
+opening_balance='OpeningBalEquity'
 other_assets='OthAsset'
 other_current_assets='OthCurrAsset'
 other_current_liabilities='OthCurrLiab'
 other_expense='OthExpense'
 other_income='OthIncome'
+retained_earnings='RetEarnings'
 unbilled_receivable='UnbilledRec'

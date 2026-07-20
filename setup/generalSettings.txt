@@ -1,4 +1,2 @@
-### The accounts native currency
-native_currency="GBP"
-### Fiscal year start date (DD/MM)
-fiscal_year_start="1/1"
+fiscal_year=1/1/2026
+default_directory=Users/chris/Documents/
