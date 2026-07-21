@@ -24,7 +24,7 @@ text_colors = {
     'RESET' : '\033[39m',
 }
 
-months = ["err", "January", "February", "March", "April", "June", "July", "August", "September", "October", "November", "December"]
+months = ["err", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 
 BASE_FONT = "Proxima Nova"   # Default font family used throughout the UI
 

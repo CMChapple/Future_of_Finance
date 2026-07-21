@@ -4,7 +4,7 @@
 
 from currency_converter import CurrencyConverter, RateNotFoundError
 from datetime import datetime, timedelta
-from numpy import nan
+from pandas import isna
 import re
 
 
@@ -51,7 +51,7 @@ def as_currency(amount:float, currency:str, accuracy=2):
     """Takes a float and a currency and returns the float in
     $x,xxx.xx or ($x,xxx.xx) format ($ being an example symbol)
     """
-    if amount == nan:
+    if isna(amount):
         return "-"
     else:
         amount = float(amount)
