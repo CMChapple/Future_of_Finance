@@ -3,7 +3,7 @@
 """
 @author: Christopher Chapple
 @credits: Christopher Chapple, Serhii Tymoshenko
-@version 0.26.7.3
+@version 0.26.7.20
 @maintainer: Christopher Chapple
 @email: christopher@cloudoingood.com
 @status Development
@@ -19,10 +19,11 @@ import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 from PIL import Image, ImageTk, ImageDraw
 from Reports.HealthCheck import main as health_check
+from Reports.CashFlowStatement import main as cash_flow
 from API_Clients.NetSuiteClient import query
 from Styles import COLORS, BASE_FONT
 from Alias import settings
-import QueryHandler as q 
+import QueryHandler as q
 
 # Directory holding this script, used to build reliable paths to assets.
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -133,11 +134,12 @@ def popup(message, title="Notice"):
     messagebox.showinfo(title, message)
 
 
-def make_placeholder_entry(parent, placeholder, width, textvariable=None, is_placeholder=True):
+def make_placeholder_entry(parent, placeholder, width, textvariable=None, default=None):
     """A themed Entry that shows greyed placeholder text until focused/filled.
 
     tk.Entry has no native placeholder, so we manage it: the placeholder is
     drawn in the dim fg color and cleared on focus; if left empty, it returns.
+    Pass `default` to pre-fill a real (non-placeholder) value instead.
     """
     entry = tk.Entry(parent, textvariable=textvariable, width=width,
                      bg=COLORS["bgc"], fg=COLORS["fgc"],
@@ -162,8 +164,40 @@ def make_placeholder_entry(parent, placeholder, width, textvariable=None, is_pla
 
     entry.bind("<FocusIn>", on_focus_in)
     entry.bind("<FocusOut>", on_focus_out)
-    show_placeholder()
+    if default:
+        # Pre-fill a real value in the normal color (not treated as placeholder).
+        entry.insert(0, default)
+        entry.config(fg=COLORS["fgc"])
+        entry.showing_placeholder = False
+    else:
+        show_placeholder()
     return entry
+
+
+def add_back_button(window, border_pad=10):
+    """Add a 'Back' button (bottom-left) that returns to the main menu."""
+    def go_back():
+        window.destroy()
+        main()
+
+    button = make_button(window, 90, 36, CORNER_RADIUS, "Back", go_back, font_size=10)
+    button.place(relx=0.0, rely=1.0,
+                 x=PAD + border_pad, y=-(PAD + border_pad), anchor="sw")
+    return button
+
+
+def fiscal_year_default():
+    """Return (day, month) from settings' fiscal_year_start, or (None, None)."""
+    raw = settings["fiscal_year"].strip()
+    parts = raw.split("/")
+    if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+        return parts[0], parts[1]
+    return None, None
+
+
+def directory_default():
+    """Return the default output directory from settings, or "" if unset."""
+    return settings["default_directory"].strip()
 
 
 def health_check_window():
@@ -230,15 +264,16 @@ def health_check_window():
         label.grid(row=row, column=0, sticky="w", padx=(0, GAP), pady=GAP // 2)
         return label
 
-    def date_field(row, day_var, month_var, year_var, day_value="DD", month_value="MM", year_value="YYYY"):
-        """Build day/month/year entry boxes inside column 1 of the row."""
+    def date_field(row, day_var, month_var, year_var, defaults=(None, None, None)):
+        """Build day/month/year entry boxes inside column 1 of the row.
+        `defaults` pre-fills (day, month, year) with real values when given."""
         frame = tk.Frame(form, bg=COLORS["bgc"])
         frame.grid(row=row, column=1, sticky="w", pady=GAP // 2)
-        day_e = make_placeholder_entry(frame, day_value, 5, day_var, is_placeholder=day_value=="DD")
+        day_e = make_placeholder_entry(frame, "DD", 5, day_var, default=defaults[0])
         day_e.pack(side="left", padx=(0, GAP))
-        month_e = make_placeholder_entry(frame, month_value, 5, month_var, is_placeholder=month_value=="MM")
+        month_e = make_placeholder_entry(frame, "MM", 5, month_var, default=defaults[1])
         month_e.pack(side="left", padx=(0, GAP))
-        year_e = make_placeholder_entry(frame, year_value, 6, year_var, is_placeholder=year_value=="YYYY")
+        year_e = make_placeholder_entry(frame, "YYYY", 6, year_var, default=defaults[2])
         year_e.pack(side="left")
         return day_e, month_e, year_e
 
@@ -250,18 +285,18 @@ def health_check_window():
     day_dropdown, month_dropdown, year_dropdown = date_field(0, day_var, month_var, year_var)
 
     #################### Row 1: Fiscal year start ####################
-    fy_day_var, fy_month_var, fy_year_var = tk.StringVar(), tk.StringVar(), tk.StringVar()
-
-    default_fy = settings["fiscal_year"].split("/")
-
+    # Day/month default from settings' fiscal_year_start (year has no default).
+    fy_default_day, fy_default_month = fiscal_year_default()
+    fy_day_var = tk.StringVar()
+    fy_month_var = tk.StringVar()
+    fy_year_var = tk.StringVar()
     grid_label("Fiscal year start:", 1)
     
     fy_day_dropdown, fy_month_dropdown, fy_year_dropdown = date_field(
-        1, fy_day_var, fy_month_var, fy_year_var, *default_fy)
-    
-    fy_day_dropdown.get
+        1, fy_day_var, fy_month_var, fy_year_var,
+        defaults=(fy_default_day, fy_default_month, None))
 
-    ####### Row 2: Subsidiaries (multi-select, up to four) #######
+    ####### Row 2: Subsidiary (populated live from NetSuite) #######
     subsidiaries = ["Consolidated"]
     subsidiaries += [row["name"] for row in query("SELECT name FROM subsidiary s")]
 
@@ -341,6 +376,11 @@ def health_check_window():
     dir_display = tk.Label(dir_field, textvariable=dir_display_var, bg=COLORS["bgc"],
                            fg=COLORS["fgc"], font=(BASE_FONT, 10), anchor="w")
     dir_display.pack(side="left")
+
+    # Pre-fill the default output directory from settings (if one is configured).
+    # Setting dir_var fires the trace above, which updates the ellipsized label.
+    if directory_default():
+        dir_var.set(directory_default())
 
     # Shared currency options for both the native and report currency pickers.
     currencies = ["USD ($)", "EUR (\u20AC)", "GBP (\u00A3)", "JPY (\u00A5)", "BGN (\u043B\u0432)", "CYP (\u00A3)", "CZK (K\u010D)", "DKK (kr)", "HUF (Ft)", "PLN (z\u0142)", "RON (lei)", "SEK (kr)", "CHF (Fr)", "ISK (kr)", "NOK (kr)",  "TRY (\u20BA)", "AUD ($)", "BRL (R$)", "CAD ($)", "CNY (\u00A5)", "HKD ($)", "IDR (Rp)", "ILS (\u20AA)", "INR (\u20B9)", "KRW (\u20A9)", "MXN ($)", "MYR (RM)", "NZD ($)", "PHP (\u20B1)", "SGD ($)", "THB (\u0E3F)", "ZAR (R)"]
@@ -478,6 +518,323 @@ def health_check_window():
                                     "Enter", run_health_check)
     healthCheckButton.pack(pady=20)
 
+    add_back_button(window, BORDER_PAD)
+
+    window.mainloop()
+
+
+def cash_flow_window():
+    """Open the data-collection window for the NetSuite Cash Flow report."""
+
+    WIN_W, WIN_H = 600, 660   # Window dimensions (taller: subsidiary list + directory row)
+    BORDER_PAD = 10           # Inset of the inner "card" from the window edge
+    MAX_SUBSIDIARIES = 4
+
+    window = tk.Tk()
+    window.title("Cash Flow")
+    window.geometry(f"{WIN_W}x{WIN_H}")
+    window.resizable(False, False)
+    window.configure(bg=COLORS["bgc"])
+
+    # ttk widgets ignore bg/fg; they are themed through a Style object.
+    style = ttk.Style()
+    style.theme_use("clam")
+    style.configure("Finance.TCombobox",
+                    fieldbackground=COLORS["bgc"],
+                    background=COLORS["fgcd"],
+                    foreground=COLORS["fgc"],
+                    arrowcolor=COLORS["bgc"],
+                    bordercolor=COLORS["fgc"],
+                    lightcolor=COLORS["bgc"],
+                    darkcolor=COLORS["bgc"])
+    style.map("Finance.TCombobox",
+              fieldbackground=[("readonly", COLORS["bgc"])],
+              foreground=[("readonly", COLORS["fgc"])],
+              selectbackground=[("readonly", COLORS["bgc"])],
+              selectforeground=[("readonly", COLORS["fgc"])])
+
+    ############################ BORDER FRAME ############################
+    card_w, card_h = WIN_W - 2 * BORDER_PAD, WIN_H - 2 * BORDER_PAD
+    border_canvas = tk.Canvas(window, bg=COLORS["bgd"], highlightthickness=0)
+    border_canvas.place(x=0, y=0, relwidth=1, relheight=1)
+    card_img = make_round_rect_image(card_w, card_h, CARD_RADIUS, COLORS["bgc"])
+    border_canvas.img = card_img  # keep a reference so it isn't garbage-collected
+    border_canvas.create_image(BORDER_PAD, BORDER_PAD, anchor="nw", image=card_img)
+    tk.Misc.lower(border_canvas)
+
+    ############################ WINDOW TITLE ############################
+    title_label = tk.Label(window, text="Cash Flow Statement",
+                           bg=COLORS["bgc"], fg=COLORS["fgc"],
+                           font=(BASE_FONT, 36, "bold"))
+    title_label.pack(pady=(30, 20))
+
+    ############################ INPUT FORM ############################
+    form = tk.Frame(window, bg=COLORS["bgc"])
+    form.pack(pady=10)
+
+    def grid_label(text, row):
+        """Place a themed, left-aligned label in column 0 of the given row."""
+        label = tk.Label(form, text=text, anchor="w", bg=COLORS["bgc"],
+                         fg=COLORS["fgc"], font=(BASE_FONT, 12))
+        label.grid(row=row, column=0, sticky="w", padx=(0, GAP), pady=GAP // 2)
+        return label
+
+    def date_field(row, day_var, month_var, year_var, defaults=(None, None, None)):
+        """Build day/month/year entry boxes inside column 1 of the row.
+        `defaults` pre-fills (day, month, year) with real values when given."""
+        frame = tk.Frame(form, bg=COLORS["bgc"])
+        frame.grid(row=row, column=1, sticky="w", pady=GAP // 2)
+        day_e = make_placeholder_entry(frame, "DD", 5, day_var, default=defaults[0])
+        day_e.pack(side="left", padx=(0, GAP))
+        month_e = make_placeholder_entry(frame, "MM", 5, month_var, default=defaults[1])
+        month_e.pack(side="left", padx=(0, GAP))
+        year_e = make_placeholder_entry(frame, "YYYY", 6, year_var, default=defaults[2])
+        year_e.pack(side="left")
+        return day_e, month_e, year_e
+
+    # --- Row 0: Start date (defaults day/month to the fiscal year start) ---
+    fy_default_day, fy_default_month = fiscal_year_default()
+    start_day_var = tk.StringVar()
+    start_month_var = tk.StringVar()
+    start_year_var = tk.StringVar()
+    grid_label("Start date:", 0)
+    start_day, start_month, start_year = date_field(
+        0, start_day_var, start_month_var, start_year_var,
+        defaults=(fy_default_day, fy_default_month, None))
+
+    # --- Row 1: As of date (upper bound) ---
+    end_day_var = tk.StringVar()
+    end_month_var = tk.StringVar()
+    end_year_var = tk.StringVar()
+    grid_label("As of:", 1)
+    end_day, end_month, end_year = date_field(
+        1, end_day_var, end_month_var, end_year_var)
+
+    # --- Row 2: Subsidiaries (multi-select, up to four) ---
+    subsidiaries = ["Consolidated"]
+    subsidiaries += [row["name"] for row in query("SELECT name FROM subsidiary s")]
+    grid_label("Subsidiaries:", 2)
+    subsidiary_field = tk.Frame(form, bg=COLORS["bgc"])
+    subsidiary_field.grid(row=2, column=1, sticky="w", pady=GAP // 2)
+
+    sub_scroll = tk.Scrollbar(subsidiary_field)
+    sub_scroll.pack(side="right", fill="y")
+    # "extended" allows Cmd/Ctrl- and Shift-click multi-select. exportselection
+    # is off so the highlight persists when focus moves to other widgets.
+    subsidiary_listbox = tk.Listbox(subsidiary_field, selectmode="extended",
+                                    exportselection=False, height=5, width=24,
+                                    bg=COLORS["bgc"], fg=COLORS["fgc"],
+                                    selectbackground=COLORS["fgc"],
+                                    selectforeground=COLORS["bgc"],
+                                    highlightthickness=1,
+                                    highlightbackground=COLORS["fgcd"],
+                                    font=(BASE_FONT, 11),
+                                    yscrollcommand=sub_scroll.set)
+    for name in subsidiaries:
+        subsidiary_listbox.insert("end", name)
+    subsidiary_listbox.pack(side="left")
+    sub_scroll.config(command=subsidiary_listbox.yview)
+
+    # Enforce the cap: reject any pick beyond MAX_SUBSIDIARIES by reverting to
+    # the last valid selection and beeping.
+    subsidiary_listbox.valid_selection = ()
+
+    def limit_subsidiary_selection(event):
+        selection = subsidiary_listbox.curselection()
+        if len(selection) > MAX_SUBSIDIARIES:
+            subsidiary_listbox.selection_clear(0, "end")
+            for index in subsidiary_listbox.valid_selection:
+                subsidiary_listbox.selection_set(index)
+            window.bell()
+        else:
+            subsidiary_listbox.valid_selection = selection
+
+    subsidiary_listbox.bind("<<ListboxSelect>>", limit_subsidiary_selection)
+
+    def selected_subsidiaries():
+        """Return the list of currently-selected subsidiary names."""
+        return [subsidiary_listbox.get(i) for i in subsidiary_listbox.curselection()]
+
+    # --- Row 3: Directory (chosen via the native folder picker) ---
+    dir_var = tk.StringVar()
+    dir_display_var = tk.StringVar(value="No folder selected")
+    grid_label("Directory:", 3)
+    dir_field = tk.Frame(form, bg=COLORS["bgc"])
+    dir_field.grid(row=3, column=1, sticky="w", pady=GAP // 2)
+
+    def ellipsize_path(path, max_chars=40):
+        """Trim a long path to its tail, prefixed with an ellipsis (keeps the
+        end, where the chosen folder is most recognizable)."""
+        if len(path) <= max_chars:
+            return path
+        return "…" + path[-(max_chars - 1):]
+
+    def update_dir_display(*_):
+        path = dir_var.get()
+        dir_display_var.set(ellipsize_path(path) if path else "No folder selected")
+
+    dir_var.trace_add("write", update_dir_display)  # keep the label in sync
+
+    def choose_directory():
+        # askdirectory returns "" if the user cancels — keep the prior value then.
+        path = filedialog.askdirectory()
+        if path:
+            dir_var.set(path)
+
+    make_button(dir_field, 90, 28, CORNER_RADIUS // 2, "Browse",
+                choose_directory, font_size=9).pack(side="left", padx=(0, GAP))
+    tk.Label(dir_field, textvariable=dir_display_var, bg=COLORS["bgc"],
+             fg=COLORS["fgc"], font=(BASE_FONT, 10), anchor="w").pack(side="left")
+
+    # Pre-fill the default output directory from settings (if one is configured).
+    if directory_default():
+        dir_var.set(directory_default())
+
+    # --- Row 4: Display currency ---
+    currencies = ["USD ($)", "EUR (€)", "GBP (£)", "JPY (¥)", "BGN (лв)", "CYP (£)", "CZK (Kč)", "DKK (kr)", "HUF (Ft)", "PLN (zł)", "RON (lei)", "SEK (kr)", "CHF (Fr)", "ISK (kr)", "NOK (kr)", "TRY (₺)", "AUD ($)", "BRL (R$)", "CAD ($)", "CNY (¥)", "HKD ($)", "IDR (Rp)", "ILS (₪)", "INR (₹)", "KRW (₩)", "MXN ($)", "MYR (RM)", "NZD ($)", "PHP (₱)", "SGD ($)", "THB (฿)", "ZAR (R)"]
+    currency_var = tk.StringVar()
+    grid_label("Currency:", 4)
+    currency_dropdown = ttk.Combobox(form, textvariable=currency_var,
+                                     values=currencies, state="readonly",
+                                     style="Finance.TCombobox", width=12)
+    currency_dropdown.set("Select")
+    currency_dropdown.grid(row=4, column=1, sticky="w", pady=GAP // 2)
+
+    # --- Row 5: Exchange (convert figures?) ---
+    currency_mode_var = tk.StringVar(value="cosmetic")
+    grid_label("Exchange:", 5)
+    currency_mode_field = tk.Frame(form, bg=COLORS["bgc"])
+    currency_mode_field.grid(row=5, column=1, sticky="w", pady=GAP // 2)
+    for text, value in (("Ignore", "cosmetic"), ("Calculate", "exchange")):
+        tk.Radiobutton(currency_mode_field, text=text, value=value,
+                       variable=currency_mode_var,
+                       bg=COLORS["bgc"], fg=COLORS["fgc"],
+                       selectcolor=COLORS["bgc"],
+                       activebackground=COLORS["bgc"],
+                       activeforeground=COLORS["fgc"],
+                       font=(BASE_FONT, 12)).pack(side="left", padx=(0, GAP))
+
+    # --- Row 6: Toggles (AI insights, forecasting, save data) ---
+    ai_insights_var = tk.BooleanVar()
+    forecast_var = tk.BooleanVar()
+    save_data_var = tk.BooleanVar()
+    grid_label("Options:", 6)
+    toggles_field = tk.Frame(form, bg=COLORS["bgc"])
+    toggles_field.grid(row=6, column=1, sticky="w", pady=GAP // 2)
+    for text, variable in (("AI Insights", ai_insights_var),
+                           ("Forecast", forecast_var),
+                           ("Save Data to .xlsx", save_data_var)):
+        tk.Checkbutton(toggles_field, text=text, variable=variable,
+                       bg=COLORS["bgc"], fg=COLORS["fgc"],
+                       selectcolor=COLORS["bgc"],
+                       activebackground=COLORS["bgc"],
+                       activeforeground=COLORS["fgc"],
+                       font=(BASE_FONT, 12)).pack(side="left", padx=(0, GAP))
+
+    # --- Row 7: Growth assumption (%) ---
+    growth_var = tk.StringVar()
+    grid_label("Growth assumption:", 7)
+    growth_field = tk.Frame(form, bg=COLORS["bgc"])
+    growth_field.grid(row=7, column=1, sticky="w", pady=GAP // 2)
+    growth_entry = make_placeholder_entry(growth_field, "2", 6, growth_var)
+    growth_entry.pack(side="left", padx=(0, GAP))
+    tk.Label(growth_field, text="%", bg=COLORS["bgc"], fg=COLORS["fgc"],
+             font=(BASE_FONT, 12)).pack(side="left")
+
+    # --- Row 8: Forecast length (months) ---
+    months_var = tk.StringVar()
+    grid_label("Forecast months:", 8)
+    months_field = tk.Frame(form, bg=COLORS["bgc"])
+    months_field.grid(row=8, column=1, sticky="w", pady=GAP // 2)
+    months_entry = make_placeholder_entry(months_field, "6", 6, months_var)
+    months_entry.pack(side="left")
+
+    ############################ ENTER BUTTON ############################
+    DAYS_IN_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+
+    def validate_date(day, month, year, label):
+        """Return an error string if the d/m/y is non-numeric or not a real
+        date, else None. Future dates are allowed (SuiteQL returns 0s)."""
+        if not (day.isdigit() and month.isdigit() and year.isdigit()):
+            return f"The {label} date must contain numbers only."
+        d, m = int(day), int(month)
+        if not 1 <= m <= 12:
+            return f"The {label} month must be between 1 and 12."
+        if not 1 <= d <= DAYS_IN_MONTH[m - 1]:
+            return f"The {label} date {d}/{m} is not a real date."
+        return None
+
+    def validate_inputs():
+        """Return an error message for the first problem found, else None."""
+        start = (start_day.get(), start_month.get(), start_year.get())
+        end = (end_day.get(), end_month.get(), end_year.get())
+        placeholders = {"DD", "MM", "YYYY"}
+
+        # 1. Required selections and non-blank fields.
+        if any(not v.strip() or v in placeholders for v in start + end):
+            return "Please fill in all date fields."
+        if not selected_subsidiaries():
+            return "Please select at least one subsidiary."
+        if currency_dropdown.get() == "Select":
+            return "Please select a currency."
+        if not dir_var.get():
+            return "Please choose an output directory."
+
+        # 2. Dates must be real, and start must be on or before the as-of date.
+        message = validate_date(*start, "start")
+        if message:
+            return message
+        message = validate_date(*end, "as of")
+        if message:
+            return message
+        start_key = (int(start[2]), int(start[1]), int(start[0]))
+        end_key = (int(end[2]), int(end[1]), int(end[0]))
+        if start_key > end_key:
+            return "The start date must be on or before the as-of date."
+
+        # 3. Growth and forecast length must be valid numbers (main() always
+        # uses them, even when forecasting is off).
+        try:
+            float(growth_var.get())
+        except ValueError:
+            return "Growth assumption must be a number."
+        if not months_var.get().isdigit() or int(months_var.get()) < 1:
+            return "Forecast months must be a whole number of at least 1."
+
+        return None
+
+    def run_cash_flow():
+        """Validate inputs, run the Cash Flow report, confirm, then return to main."""
+        error = validate_inputs()
+        if error:
+            popup(error, title="Invalid Input")
+            return
+
+        convert = currency_mode_var.get() == "exchange"
+        # native_currency intentionally omitted — sourced separately (per user).
+        cash_flow(
+            start_date=[start_day.get(), start_month.get(), start_year.get()],
+            end_date=[end_day.get(), end_month.get(), end_year.get()],
+            subsidiaries=selected_subsidiaries(),
+            directory=dir_var.get() + "/",
+            display_currency=currency_dropdown.get(),
+            convert=convert,
+            growth=growth_var.get(),
+            forecasted_months=int(months_var.get()),
+            toggle_ai=ai_insights_var.get(),
+            toggle_forecast=forecast_var.get(),
+            toggle_save_data=save_data_var.get()
+        )
+        popup("The Cash Flow report has finished.", title="Cash Flow Complete")
+        window.destroy()
+        main()
+
+    cash_flow_button = make_button(window, 160, 48, CORNER_RADIUS,
+                                   "Enter", run_cash_flow)
+    cash_flow_button.pack(pady=20)
+
+    add_back_button(window, BORDER_PAD)
+
     window.mainloop()
 
 
@@ -570,6 +927,8 @@ def options_pane():
                       x=-(PAD + BORDER_PAD), y=-(PAD + BORDER_PAD),
                       anchor="se")
 
+    add_back_button(window, BORDER_PAD)
+
     load_tab(TABS["General"])  # open on the General tab
     window.mainloop()
 
@@ -651,7 +1010,10 @@ def main():
         if selected == options[0]:        # Health Check
             window.destroy()
             health_check_window()
-        # Options 2–5 are not yet implemented.
+        elif selected == options[2]:      # Cash Flow
+            window.destroy()
+            cash_flow_window()
+        # Trial Balance and Options 4–5 are not yet implemented.
 
     btn_w, btn_h = 160, 48
     create_button = make_button(window, btn_w, btn_h, CORNER_RADIUS,

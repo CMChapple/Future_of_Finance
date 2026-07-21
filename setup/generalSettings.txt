@@ -1,3 +1,2 @@
-native_currency="GBP"
 fiscal_year=1/1/2026
 default_directory=Users/chris/Documents/

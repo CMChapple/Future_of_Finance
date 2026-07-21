@@ -1,3 +1,17 @@
+"""
+:author: Christopher Chapple
+:credits: Christopher Chapple
+:version: 0.26.7.20
+:maintainer: Christopher Chapple
+:email: christopher@cloudoingood.com
+:status: Development
+
+The Future of Finance — Cash Flow Statement.
+
+This program handles creating the Cash Flow Statement report using figures 
+pulled from NetSuite
+"""
+
 if __name__ == "__main__":
     # Run directly (e.g. `python CashFlowStatement.py`) rather than imported via
     # GUI.py, so src/ isn't already on sys.path — add it so the package-qualified
@@ -11,6 +25,7 @@ from API_Clients.ClaudeClient import ask
 from Currency import convert_dataframe, as_currency, convert_currency
 from Reports.PDF_Creator import buildPDF
 from Styles import COLORS, text_colors, red_print, months
+from Reports.ExcelCreator import write_df as to_excel
 import QueryHandler as q
 from concurrent.futures import ThreadPoolExecutor
 
@@ -32,6 +47,7 @@ def activity_summary(category_summary, subsidiaries, start_date, end_date, displ
 
         for item in data:                                              # For each item, if it is in the subsidiary
             if item[subsidiary.replace(" ", "").lower()] == 'True':
+                print(item)
 
                 currency  = item["currency"]
                 category  = item["category"]
@@ -45,16 +61,16 @@ def activity_summary(category_summary, subsidiaries, start_date, end_date, displ
 
         converted = {"Opening Cash": 0, "Closing Cash": 0}
 
-        
-        for currency in data_store.keys():
-            opening = data_store[currency]["opening_cash"]
-            closing = data_store[currency]["opening_cash"] + data_store[currency]["net_change"]
-            if converted:
-                converted["Opening Cash"] += convert_currency(opening, start_date, currency, display_currency)
-                converted["Closing Cash"] += convert_currency(closing, end_date,   currency, display_currency)
-            else:
-                converted["Opening Cash"] += opening
-                converted["Closing Cash"] += closing
+        if convert:
+            for currency in data_store.keys():
+                opening = data_store[currency]["opening_cash"]
+                closing = data_store[currency]["opening_cash"] + data_store[currency]["net_change"]
+                if converted:
+                    converted["Opening Cash"] += convert_currency(opening, start_date, currency, display_currency)
+                    converted["Closing Cash"] += convert_currency(closing, end_date,   currency, display_currency)
+                else:
+                    converted["Opening Cash"] += opening
+                    converted["Closing Cash"] += closing
 
         subsidiary_sum = {"Operating Activities"        :0, 
                           "Investing Activities"        :0, 
@@ -182,9 +198,8 @@ def build_table(start_date:str, end_date:str, subsidiaries:list,
     print(df)
     for subsidiary in subsidiaries:
         subsidiary_match = df[subsidiary.replace(" ", "").lower()] == "True"
-        subsidiary_data = df[subsidiary_match][['amount', 'account', 'period', 'currency']]
+        subsidiary_data = df[subsidiary_match][['amount', 'category', 'period', 'currency']]
 
-        net_df = net_df.rename(columns={'category':'account'})
         subsidiary_match = net_df[subsidiary.replace(" ", "").lower()] == "True"
         subsidiary_data = concat([subsidiary_data, net_df[subsidiary_match]])
 
@@ -193,7 +208,7 @@ def build_table(start_date:str, end_date:str, subsidiaries:list,
         subsidiary_data["amount"] = to_numeric(subsidiary_data["amount"])
         if convert:
             subsidiary_data = convert_dataframe(subsidiary_data, display_currency=display_currency)
-        subsidiary_data_agg = subsidiary_data.groupby("account", as_index=True).agg(amount=("amount", 'sum'))
+        subsidiary_data_agg = subsidiary_data.groupby("category", as_index=True).agg(amount=("amount", 'sum'))
 
         average_month[subsidiary] = {}
 
@@ -234,7 +249,7 @@ def forecast(average_months: dict, start_date, growth = 0.02, months = 6):
         forecasts[subsidiary] = forecast
     return forecasts
 
-def generate_quote(summary, categories, forecast, growth, months, display_currency, 
+def generate_quote(summary, categories, forecasts, growth, months, display_currency, 
                    thinking_level, model_level, max_tokens):
     system = """
             You are a financial analyst writing the insights section of a cash-flow report for a non-profit organization. The reader is a board member or director who is not a financial expert.
@@ -258,7 +273,7 @@ def generate_quote(summary, categories, forecast, growth, months, display_curren
             {categories.to_string(index=False)}
             </category_summary>
             <forecasted_growth>
-            {forecast.to_string(index=False)}
+            {[str(i + ": " + forecasts[i].to_string(index=False)) for i in forecasts]}
             </forecasted_growth>
             """
     quote = ask(prompt=prompt, system=system, 
@@ -272,15 +287,17 @@ def format_df(df):
     df = df.fillna("-")
     return df
 
-def main(start_date:list = ["1","1","2026"], 
-         end_date:list = ["30","6","2026"],
-         subsidiaries:list = ["Consolidated", "Subsidiary 1", "Subsidiary 2"],
-         display_currency="EUR ($)",
-         convert = True,
-         growth = 0.02,
-         forecasted_months = 6,
-         toggle_ai = False,
-         toggle_forecast = True):
+def main(start_date:list, 
+         end_date:list,
+         subsidiaries:list,
+         display_currency,
+         convert,
+         growth,
+         forecasted_months,
+         directory,
+         toggle_ai,
+         toggle_forecast,
+         toggle_save):
     
     
     start = f"{start_date[0]}/{start_date[1]}/{start_date[2]}"
@@ -330,13 +347,27 @@ def main(start_date:list = ["1","1","2026"],
     if convert:
         disclaimer = "<i>All cash amounts have been retroactively converted using the European Central Bank's historical exchange rates. These figures are theoretical and should be treated as such</i>"
 
-    ai_inights = []
+    ai_insights = []
     if toggle_ai:
-        sectoins += 1
+        sections += 1
         quote = generate_quote(summary, category_detail, forecasts, growth, forecasted_months, display_currency,
                                0, 1, 1000)
         red_print(quote, text_colors["MAGENTA"])
-        ai_insights = [f"Section {sections} - Insights", [[[f"The following has been generated by Claude AI. Please refer to the "]]]]
+        ai_insights = [f"Section {sections} - Insights", [[f"<i>The following has been generated by Claude AI. Please refer ensure that any figures quoted match with either the figures above, or your own NetSuite reports before using such insights in official decisions.</i>", quote]]]
+
+    kwargs = {"start_date": start, "end_date": end, "subsidiaries": subsidiary_ids, "group": False}
+    if toggle_save:
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            active = ex.submit(q.get_activities, **kwargs)
+            bank = ex.submit(q.get_cash, **kwargs)
+        active = DataFrame(active.result())
+        bank = DataFrame(bank.result())
+        writen_data = [active, bank]
+        sheets = ["Activity", "Bank Accounts"]
+        to_excel(writen_data, sections=["category", "accountsearchdisplayname"],
+                 sheets=sheets, path=directory+"CashFlowStatement.xlsx")
+        
+
 
     summary = format_df(summary)
     category_detail = format_df(category_detail)
@@ -344,7 +375,7 @@ def main(start_date:list = ["1","1","2026"],
         for subsidiary in forecasts:
             forecasts[subsidiary] = format_df(forecasts[subsidiary])
 
-    story = ["Consolidated Cash Flow Statement",
+    story = [f'<font color="{COLORS["fgc"]}">Consolidated Cash Flow Statement</font>',
             [f"{start_date[0]} {months[int(start_date[1])]}, {start_date[2]} to {end_date[0]} {months[int(end_date[1])]}, {end_date[2]}",
                 [[[[disclaimer]]],
                     "Section 1 - Cash Flow Summary",
@@ -357,12 +388,23 @@ def main(start_date:list = ["1","1","2026"],
                             category_detail
                          ]]
                     ],
-                    forecast_section
+                    forecast_section,
+                    ai_insights
                     ]]]
     
-    buildPDF(story, "CashFlowStatement.pdf")
+    buildPDF(story, directory + "CashFlowStatement.pdf")
 
     
 
 if __name__ == "__main__":
-    main()
+    main(start_date = ["1","1","2026"], 
+         end_date = ["30","6","2026"],
+         subsidiaries = ["Consolidated", "Subsidiary 1", "Subsidiary 2"],
+         display_currency="EUR ($)",
+         convert = True,
+         growth = 0.02,
+         forecasted_months = 6,
+         directory = "",
+         toggle_ai = False,
+         toggle_forecast = True,
+         toggle_save = True)

@@ -1,6 +1,26 @@
+"""
+:author: Christopher Chapple
+:credits: Christopher Chapple
+:version: 0.26.7.21
+:maintainer: Christopher Chapple
+:email: christopher@cloudoingood.com
+:status: Development
+
+The Future of Finance — Query Handler.
+
+This file serves to organize the SuiteQL prompting and calls. It
+contains several useful functions to help generalize queries to
+reduce potential errors and also serves to decenteralize queries to
+allow for different reports to reuse the same code without making a
+mess of importing reports into reports.
+"""
+
+
 from API_Clients.NetSuiteClient import query
 from Alias import alias
 from Styles import red_print
+
+currency = f"c.{alias['cur-symbol']} || ' (' || c.{alias['cur-icon']} || ')' AS currency"
 
 category_search = {
     "Current Assets" : f"a.{alias['acc-type']} IN ({alias['bank']},{alias['accounts_receivable']},{alias['other_current_assets']},{alias['unbilled_receivable']})",
@@ -129,39 +149,37 @@ def getSubsidiary(names:list):
         
 def getCategories(categories: list, 
                   end_date: str, start_date = None, 
-                  subsidiaries: str = "",
-                  group_by="period, category"):
+                  subsidiaries: dict = "",
+                  group=True):
     """
     Computes the as-of-date total for each requested balance-sheet category in
     a single query.
 
-    A CASE assigns every transaction line to one category (or NULL), then the
-    outer query aggregates per category as-of `date`. Liability categories are
-    negated so their credit balances read as positive. Net Income and Retained
-    Earnings are date-window-specific and come from their own functions.
+    Query for retrieving amount, category, period, and currency of transactions from a given set of predefined categories based on acc-type. Currently defined categories are as follows, `Current Assets`, `Fixed Assets`, `Other Assets`, `Current Liabilities`, `Long-Term Liabilities` as well as `Net Income` and `Retained Earnings`. Please note that the last two are seperated as they have similar mechanics of the previous categories but lack similarity in data causing the inclusion to tear the data search window open causing massive loss of efficiency. It is recommended to call them seperately unless a fix is put in place.
 
-    :param categories: The category names to compute (keys of category_search)
+    :param categories: The category names to retrieve data for, `Current Assets`, `Fixed Assets`, `Other Assets`, `Current Liabilities`, `Long-Term Liabilities` as well as `Net Income` and `Retained Earnings`.
     :param end_date: The "as of" date in a str with "DD/MM/YYYY" format
     :param start_date: The start of the search, often the start of the fiscal year, in a str with "DD/MM/YYYY" format
-    :param subsidiary_id: A subsidiary internal id, or "" for consolidated
-    :returns:
-    :rtype: list
+    :param subsidiaries: A dictionary containing the names and internal ids for requested subsidiaries in form `{name:str : internal_id:str}`. Each subsidiary is to be stored as a True/False string in its own column to allow for consolidated.
+    :param group: A toggle for if the query is to be grouped or if it should return individual transactions. Please note that toggling off leads to massive decrease in performance so this should only be touched if the inention is to see line level transaction details such as for the XLSX data store mechanic.
+    :returns: A list of dictionaries. Each dictionary is a single row of data containing a string name of the data being pulled as well as the data itself. The data retrieved is `category` with user requested categories, `amount` with the monetary activity, `period` with the closing date of the transactions period, `currency` with the currency of the transaction, and a 'True'/'False' for each subsidiary with the naming convention of `Subisidary 1` -> `subsidiary1`
+    :rtype: list[dict{str:str}]
     """
 
     search = search_builder(start_date, end_date)
     select_subsidiaries, select_names = subsidiary_grouping(subsidiaries)
 
-    
-    if not group_by:
-        select = f""", tranid, trandate, accountsearchdisplayname""" if not group_by else ""
-        order_by = "ORDER BY category, accountsearchdisplayname, trandate"
-        group_by = ""
-        amount = "amount"
+
+    if group:
+        group_by    = "GROUP BY category, period, currency, " + select_names
+        amount      = "SUM(amount)"
+        select      = ""
+        order_by    = ""
     else:
-        select = ""
-        group_by = "GROUP BY " + group_by + ", currency, " + select_names
-        amount = "SUM(amount)"
-        order_by = ""
+        select      = f", {alias["trans-name"]}, {alias["trans-date"]}, {alias["acc-name"]}"
+        group_by    = ""
+        amount      = "amount"
+        order_by    = f"ORDER BY category, {alias["acc-name"]}, {alias["trans-date"]}"
 
     net_income, ret_income = False, False
 
@@ -187,8 +205,7 @@ def getCategories(categories: list,
                     {classify} AS category,
                     tal.{alias["tal-amount"]} AS amount,
                     ap.enddate AS period, {select_subsidiaries} {select},
-                    c.{alias['cur-symbol']} || ' (' || c.{alias['cur-icon']} || ')'
-                        AS currency,
+                    {currency},
                 FROM {join_table(['a', 't', 'tl', 'ap', 'c'])}
                 WHERE {search})
             SELECT
@@ -207,21 +224,16 @@ def getCategories(categories: list,
             """
         output += query(prompt)
 
-    """ Net Income and Retained Earnings are more efficient as an independent query call.
-    COGS is too big of a category and pulling it without special querying cases the program to slow down 7 fold.
-    It is recommended to make these two their own calls within a thread for max efficiency """
-
     ####################### RETAINED EARNINGS #######################
     if ret_income:
         search = search_builder()
         fy_date, as_of = querifyVar(start_date, end_date)
-        order_by = order_by.replace("category,", "").replace("category", "")
+        order_by = order_by.replace("category,", "")
         prompt = f"""WITH query AS (
             SELECT 
                 'Retained Earnings' AS category,
                 tal.{alias["tal-amount"]} AS amount,
-                c.{alias['cur-symbol']} || ' (' || c.{alias['cur-icon']} || ')'
-                    AS currency,
+                {currency},
                 ap.enddate AS period, 
                 {select_subsidiaries}{select}
             FROM {join_table(['a', 't', 'tl', 'ap', 'c'])}
@@ -240,22 +252,21 @@ def getCategories(categories: list,
     
     ####################### NET INCOME #######################
     if net_income:
-        order_by = order_by.replace("category,", "").replace("category", "")
+        order_by = order_by.replace("category,", "")
         prompt = f"""
         WITH query AS (
             SELECT 
                 -1 * tal.{alias["tal-amount"]} AS amount,
                 ap.{alias['ap_end']} AS period,
                 'Net Income' AS category,
-                c.{alias['cur-symbol']} || ' (' || c.{alias['cur-icon']} || ')'
-                    AS currency,
+                {currency},
                 {select_subsidiaries}
                 {select}
             FROM {join_table(['a', 't', 'tl', 'ap', 'c'])}
             WHERE {search} 
                 AND {category_search["Net Income"]})
         SELECT
-            {amount} as amount, 
+            {amount} AS amount, 
             period, 
             category, 
             currency,
@@ -318,7 +329,7 @@ def getSignificantAccounts(start_date:str, end_date:str, subsidiaries:str, head:
     """
     return query(prompt)
 
-def get_activities(start_date:str, end_date:str, subsidiaries:str):
+def get_activities(start_date:str, end_date:str, subsidiaries:str, group=True):
     """
     Returns the operational activities for the cash flow statement
     """
@@ -326,6 +337,19 @@ def get_activities(start_date:str, end_date:str, subsidiaries:str):
     search = search_builder(start_date=start_date, end_date=end_date)
     # Inner select defines the name, outer gets it from the query
     select_inner, select_outer = subsidiary_grouping(subsidiaries)
+
+    if group:
+        group_by    = f"GROUP BY category, period, currency, {select_outer}"
+        amount      = "SUM(amount)"
+        select      = ""
+        order_by    = ""
+    else:
+        group_by    = ""
+        amount      = "amount"
+        select      = f", {alias["trans-name"]}, {alias["trans-date"]}, {alias["acc-name"]}"
+        order_by    = f"ORDER BY category, {alias["acc-name"]}, {alias["trans-date"]}"
+
+    # TODO This could probably be folded into getCategory if we put these cases into category search
     account = f"""                    WHEN a.{alias["acc-number"]} IN ({alias["id_accounts_receivable"]})
                         THEN 'Accounts Receivable'
                     WHEN a.{alias["acc-number"]} IN ({alias["id_pledges_receivable"]})
@@ -359,35 +383,45 @@ def get_activities(start_date:str, end_date:str, subsidiaries:str):
         WITH query AS (
             SELECT
                 CASE {account}
-                END AS account,
+                END AS category,
                 CASE
                     WHEN a.{alias["acc-number"]} IN ({alias["id_accounts_payable"]})
                         THEN -1 * tal.{alias["tal-amount"]}
                     ELSE -1 * tal.{alias["tal-amount"]} 
                     END AS amount,
                 ap.{alias['ap_end']} AS period,
-                c.{alias['cur-symbol']} || ' (' || c.{alias['cur-icon']} || ')'
-                    AS currency,
-                {select_inner}
+                {currency},
+                {select_inner}{select}
             FROM {join_table(['a', 't', 'tl', 'ap', 'c'])}
             WHERE {search})
         SELECT 
-            SUM(amount) AS amount,
-            account,
+            {amount} AS amount,
+            category,
             period, 
             currency,
-            {select_outer}
+            {select_outer}{select}
         FROM query
-        WHERE account IS NOT NULL
-        GROUP BY account, period, currency, {select_outer}
+        WHERE category IS NOT NULL
+        {group_by}
+        {order_by}
         """
     return query(prompt)
 
-def get_cash(start_date, end_date, subsidiaries):
+def get_cash(start_date, end_date, subsidiaries, group=True):
 
     search = search_builder(end_date=end_date)
     start_date, end_date = querifyVar(start_date, end_date)
     select_inner, select_outer = subsidiary_grouping(subsidiaries)
+    if group:
+        group_by    = f"GROUP BY category, currency, {select_outer}"
+        amount      = "SUM(amount) AS amount"
+        select      = ""
+        order_by    = ""
+    else:
+        group_by    = ""
+        amount      = "amount"
+        select      = f", {alias["trans-name"]}, {alias["trans-date"]}, {alias["acc-name"]}"
+        order_by    = f"ORDER BY category, {alias["acc-name"]}, {alias["trans-date"]}"
 
     prompt=f"""
             WITH query AS (
@@ -398,27 +432,29 @@ def get_cash(start_date, end_date, subsidiaries):
                         WHEN t.{alias['trans-date']} <= {end_date}
                         THEN 'net_change'
                     END AS category,
-                    c.{alias['cur-symbol']} || ' (' || c.{alias['cur-icon']} || ')'
-                        AS currency,
+                    {currency},
                     tal.{alias["tal-amount"]} AS amount,
-                    {select_inner}
+                    {select_inner}{select}
                 FROM {join_table(['a', 't', 'tl', 'ap', 'c'])}
                 WHERE {search}
                     AND a.{alias['acc-type']} IN ({alias['bank']}))
             SELECT
-                sum(amount) AS amount,
-                category,
+                {amount},
                 currency,
+                category,
+                {select},
                 {select_outer}
             FROM query
-            GROUP BY
-                category,
-                currency,
-                {select_outer}
-            ORDER BY category"""
+            {group_by}
+            {order_by}"""
     return query(prompt)
 
 if __name__ == "__main__":
-    ""
+    start_date = "01/01/2026"
+    end_date = "31/07/2026"
+    subsidiaries = {"Consolidated": "", "Subsidiary 1": "4", "Subsidiary 2": "5"}
+    group = False
+    kwargs = {"start_date": start_date, "end_date": end_date, "subsidiaries": subsidiaries, "group": group}
+    # print(get_cash(**kwargs))
 
     

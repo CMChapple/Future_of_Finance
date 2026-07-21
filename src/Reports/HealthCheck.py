@@ -1,7 +1,7 @@
 """
 :author: Christopher Chapple
 :credits: Christopher Chapple, Serhii Tymoshenko
-:version: 0.26.7.9
+:version: 0.26.7.21
 :maintainer: Christopher Chapple
 :email: christopher@cloudoingood.com
 :status: Development
@@ -69,6 +69,7 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
         data_store = {item:0 for item in template} if template else {}
         for item in data:
             if item[subsidiary.replace(" ", "").lower()] == 'True':
+                print(item)
                 currency = item["currency"]
                 category = item[by]
                 period = item["period"]
@@ -284,18 +285,18 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
             categories = ex.submit(q.getCategories, categories=["Current Assets", "Fixed Assets", 
                                      "Other Assets", "Current Liabilities", 
                                      "Long-Term Liabilities"], end_date=as_of,
-                                    subsidiaries=subsidiary_ids, group_by=None,)
+                                    subsidiaries=subsidiary_ids, group=False,)
             income = ex.submit(q.getCategories, categories=["Net Income"], end_date=as_of,
-                                start_date=fyDate, subsidiaries=subsidiary_ids, group_by=None,)
+                                start_date=fyDate, subsidiaries=subsidiary_ids, group=False,)
             earnings = ex.submit(q.getCategories, categories=["Retained Earnings"], 
-                                 end_date=as_of, start_date=fyDate, subsidiaries=subsidiary_ids, group_by=None,)
+                                 end_date=as_of, start_date=fyDate, subsidiaries=subsidiary_ids, group=False,)
 
     if toggle_ai:
         story[1][1] += ["Insights", [[[claude.result()]]]]
     if save_data:
         df = pd.DataFrame(data=categories.result() + income.result() + earnings.result())
-        write_df(df, ["category", "accountsearchdisplayname"], sheet="Position Summary", 
-                 path= "." + directory + "/HealthCheck.xlsx")
+        write_df([df], ["category", "accountsearchdisplayname"], sheets=["Position Summary"], 
+                 path= directory + "/HealthCheck.xlsx")
 
     buildPDF(story, path=f"{directory}HealthCheck.pdf")
 
@@ -311,7 +312,7 @@ if __name__ == "__main__":
     main(as_of=             [as_of[0], as_of[1], as_of[2]], 
          display_currency=  "GBP ($)" ,
          fiscal_year=       [fiscal_year[0], fiscal_year[1], fiscal_year[2]], 
-         directory=         "", 
+         directory=         "/Users/chris/Documents/Documents/Future_of_Finance/", 
          subsidiaries=      ["Consolidated", "Subsidiary 1"],
          native_currency=   "GBP",
          toggle_ai=         False,
