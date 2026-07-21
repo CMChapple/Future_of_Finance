@@ -16,35 +16,28 @@ if __name__ == "__main__":
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # External imports
-import pandas as pd
+from pandas import DataFrame
 from concurrent.futures import ThreadPoolExecutor
 # Local imports
 from API_Clients.ClaudeClient import ask
 from Reports.ExcelCreator import write_df
-from Reports.PDF_Creator import buildPDF, view_story
+from Reports.PDF_Creator import buildPDF
 from Styles import COLORS, percentage, red_print
-from Alias import alias
 import QueryHandler as q
-from Currency import convert_dataframe, convert_currency, as_currency
+from Currency import convert_currency, as_currency
 
 
-def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsidiaries:list, native_currency=None, convert=True, toggle_ai=False, save_data=True):
+def main(start_date:list, display_currency:str, end_date:list, directory:list, subsidiaries:list, native_currency=None, convert=True, toggle_ai=False, save_data=True):
     """
     Makes SQL Calls to gather information and prepares 
     it for pdf display, then calls Anthropic to make insights.
 
-    :param as_of: The "as of" date for the desired report 
-        stored in "DD/MM/YYYY" format
-    :type as_of: str
-    
-    :param display_currency: Holds the type of currency (right now 
-    just for display purposes) as, for example, "USD ($)"
-    :type display_currency: str
+    :param start_date: The lower bound of the query, often the fiscal year's start or period's start. These are passed in as a list in the format of ['DD', 'MM', 'YYYY'] and is then stored in Strings with the format "DD/MM/YYYY"
 
-    :param fiscal_year: The start date of the last fiscal year, stored in 
-        DD/MM/YYYY format. Typically 01/01/XXXX but may very from 
-        company to company
-    :type fiscal_year: str
+    :param end_date: The upper bound of queries, often the period end or current date. Passed in as a list in the format of ['DD', 'MM', 'YYYY'] and is then stored in Strings with the format "DD/MM/YYYY"
+    
+    :param display_currency: Holds the type of currency as a String in form 'SYM (Ut)' such as 'USD ($)' or 'DNK (kr)'. Used for display and 
+    :type display_currency: str
 
     :param directory: The path to the desired download location for
         the completed pdf. Passed through this method so that it can 
@@ -55,29 +48,35 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
     :param subsidiary: The targeted subsidiary of the report
     """
     symbol = display_currency[3:].strip(" ()")          # Character(s) that represent the chosen currency
-    as_of = f"{as_of[0]}/{as_of[1]}/{as_of[2]}"         # The requested report date
-    fyDate = f"{fiscal_year[0]}/{fiscal_year[1]}/{fiscal_year[2]}"  # The day the fiscal year starts
+    end_date:str    = f"{end_date[0]  }/{end_date[1]  }/{end_date[2]  }"
+    start_date:str  = f"{start_date[0]}/{start_date[1]}/{start_date[2]}"
     
-    if not native_currency or native_currency == "":    # If no native currency is given, set it to the display
-        native_currency = display_currency
-        convert = False                                 # Disable conversion to avoid unnecessary rounding errors
 
+    # Gets a dictionary of subsidiary display names and their respective internal IDs
     subsidiary_ids = q.getSubsidiary(subsidiaries)
 
 
-    def split_dict(data, by, subsidiary, template = None, index = None):
+    def split_dict(data:list, index:str, subsidiary:str, template:list = None, columns:list = None):
+        """Takes a list of dictionaries and converts it into a singular dictionary consisting of nested dictionaries to allow for better navigation of the data without relying on DataFrames. Data is filtered by subsidiary then sorted by the defined column.
+
+        :param data: A list of dictionaries that contains the data to be filtered and sorted. Can be taken directly from a QueryHandler method without cleaning. Must contain a currency, index, period, and amount column
+        :param index: The category that will be used as the index of the nested dictionaries
+        :param subsidiary: The display name of the subsidiary that is to be used as a filter
+        :param template: An optional predefined index that will autofill with zeros
+        :param columns: An optional list of columns which will perserve the values of rows. If left as None only the amount will be returned
+        """
+        
         data_store = {item:0 for item in template} if template else {}
         for item in data:
             if item[subsidiary.replace(" ", "").lower()] == 'True':
-                print(item)
-                currency = item["currency"]
-                category = item[by]
-                period = item["period"]
-                amount = item["amount"]
+                currency    = item["currency"]
+                category    = item[index]
+                period      = item["period"]
+                amount      = item["amount"]
 
-                amount = convert_currency(amount, period, currency, display_currency) if convert else amount
+                amount      = convert_currency(amount, period, currency, display_currency) if convert else amount
                 
-                if not index:
+                if not columns:
                     if category in data_store.keys():
                         data_store[category] += amount
                     else:
@@ -86,7 +85,7 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
                     if category in data_store.keys():
                         data_store[category]["amount"] += amount
                     else:
-                        data_store[category] = {"amount": amount, **{column: item[column] for column in index}}
+                        data_store[category] = {"amount": amount, **{column: item[column] for column in columns}}
         return data_store
 
 
@@ -101,23 +100,23 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
         :rtype: tuple
         """
 
-        kwargs = {"end_date":as_of, "subsidiaries":subsidiary_ids}
+        kwargs = {"end_date":end_date, "subsidiaries":subsidiary_ids}
 
         # All queries are executed simultaneously to reduce impact of the overhead time cost of API calls
         with ThreadPoolExecutor(max_workers=4) as ex:
-            f_summary   = ex.submit(q.getCategories,
+            f_summary   = ex.submit(q.get_categories,
                                     categories=["Current Assets", "Fixed Assets", 
                                      "Other Assets", "Current Liabilities", 
                                      "Long-Term Liabilities"],
                                     **kwargs)
             
-            f_netincome = ex.submit(q.getCategories, categories=["Net Income"], 
-                                    start_date=fyDate, **kwargs)
+            f_netincome = ex.submit(q.get_categories, categories=["Net Income"], 
+                                    start_date=start_date, **kwargs)
             
-            f_retained  = ex.submit(q.getCategories, categories=["Retained Earnings"], 
-                                    start_date=fyDate, **kwargs)
+            f_retained  = ex.submit(q.get_categories, categories=["Retained Earnings"], 
+                                    start_date=start_date, **kwargs)
             
-            f_cats      = ex.submit(q.getSignificantAccounts, end_date=as_of, start_date=fyDate,            subsidiaries=subsidiary_ids, head=1000)
+            f_cats      = ex.submit(q.get_significant_accounts, end_date=end_date, start_date=start_date,            subsidiaries=subsidiary_ids, head=1000)
 
         # Compiles the results of the queries into their respective lists
         summary =  f_summary.result()    # The position summary without the net or retained income
@@ -130,8 +129,7 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
 
     def buildSummaryDF():
         """
-        Takes the previously build dictionary and turns it into a 
-        dataframe then adds category total rows
+        Takes a list of dictionaries from the query caller, computes the totals of each category, then converts it to a DataFrame
 
         :rtype: DataFrame  
         """
@@ -139,7 +137,7 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
                           "Total Assets", "Current Liabilities", "Long-Term Liabilities", 
                           "Total Liabilities", "Retained Earnings", "Net Income", "Total Equity"]
         
-        df = pd.DataFrame()
+        df = DataFrame()
 
         for subsidiary in subsidiaries:
             data_store = split_dict(summary, "category", template=all_categories, subsidiary=subsidiary)
@@ -179,30 +177,12 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
                     data_store[item]["percentage"] = percentage(data_store[item]["percentage"])
             for item in remove:
                 del data_store[item]
-            dfs[subsidiary] = pd.DataFrame.from_dict(data=data_store, orient="index")
+            dfs[subsidiary] = DataFrame.from_dict(data=data_store, orient="index")
             dfs[subsidiary].insert(0, "account", dfs[subsidiary].index)
             dfs[subsidiary] = dfs[subsidiary].iloc[:,[0,2,3,1]]
 
         
         return dfs
-    
-    def isBalanced():
-        """
-        Reports if the balance sheet makes mathmatical sense. A tell if there are numbers missing from the report
-        """
-        balanced = currencyTotalAssets == as_currency(total_liabilities + total_equity, symbol)
-        if balanced:
-            balance_script = f"Your <b>Assets</b> ({currencyTotalAssets}) are equal to your <b>Liabilities</b> ({curLia}) plus your <b>Equity</b> ({curEqu})."
-            balance_text = "<b>The report balanced.</b>"
-            verdict_color = "#009130"
-        else:
-            balance_script = f"Your <b>Assets</b> ({currencyTotalAssets}) are <b>not equal</b> to your <b>Liabilities</b> ({curLia}) plus your <b>Equity</b> ({curEqu}) by {as_currency(total_assets - (total_liabilities + total_equity), symbol)}."
-            balance_text = "<b>The report is imbalanced.</b>"
-            verdict_color = "#D10000"
-
-        ratio = f"{current_assets / current_liabilities:.2f}" if current_liabilities != 0 else as_currency(current_assets, symbol) + " : 0"
-
-        return balance_script, balance_text, verdict_color, ratio
 
     def getClaudeQuote():
         system = """
@@ -237,19 +217,11 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
     position_summary = buildSummaryDF()
     significant_accounts = buildSignificanceDF(accounts, subsidiary_ids, 0.20)
 
-    
-    print(subsidiary_ids)
     health_check = {}
     for subsidiary in subsidiaries:
         current_assets       = float(position_summary.loc["Current Assets",     subsidiary])
         current_liabilities  = float(position_summary.loc["Current Liabilities",subsidiary])
-        total_assets         = float(position_summary.loc["Total Assets",       subsidiary])
-        total_liabilities    = float(position_summary.loc["Total Liabilities",  subsidiary])
-        total_equity         = float(position_summary.loc["Total Equity",       subsidiary])
 
-        currencyTotalAssets  = as_currency(total_assets,        symbol)
-        curLia               = as_currency(total_liabilities,   symbol)
-        curEqu               = as_currency(total_equity,        symbol)
         ratio = f"{current_assets / current_liabilities:.2f}" if current_liabilities != 0 else as_currency(current_assets, symbol) + " : 0"
         
         position_summary[subsidiary] = position_summary[subsidiary].map(as_currency, currency=symbol)
@@ -257,14 +229,11 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
                                     [f"Current Ratio: {ratio}",[
                                         f"<i>Current Ratio = Current Assets ÷ Current Liabilities = {as_currency(current_assets, symbol)} ÷ {as_currency(current_liabilities, symbol)}</i>",
                                         significant_accounts[subsidiary]]]]
-        
-    print(health_check)
-
-
+    
     story = [
         f'<font color="{COLORS["fgc"]}">Financial Report: {", ".join(subsidiaries)}</font>',
         [
-            f"As of {as_of} | Currency: {display_currency}",
+            f"As of {end_date} | Currency: {display_currency}",
             [
                 "Section 1: Position Summary",
                 [[[
@@ -275,26 +244,24 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
             ]
         ]
     ]
-
-    view_story(story)
     
     with ThreadPoolExecutor(max_workers=4) as ex:
         if toggle_ai:
             claude = ex.submit(getClaudeQuote)
         if save_data:
-            categories = ex.submit(q.getCategories, categories=["Current Assets", "Fixed Assets", 
+            categories = ex.submit(q.get_categories, categories=["Current Assets", "Fixed Assets", 
                                      "Other Assets", "Current Liabilities", 
-                                     "Long-Term Liabilities"], end_date=as_of,
+                                     "Long-Term Liabilities"], end_date=end_date,
                                     subsidiaries=subsidiary_ids, group=False,)
-            income = ex.submit(q.getCategories, categories=["Net Income"], end_date=as_of,
-                                start_date=fyDate, subsidiaries=subsidiary_ids, group=False,)
-            earnings = ex.submit(q.getCategories, categories=["Retained Earnings"], 
-                                 end_date=as_of, start_date=fyDate, subsidiaries=subsidiary_ids, group=False,)
+            income = ex.submit(q.get_categories, categories=["Net Income"], end_date=end_date,
+                                start_date=start_date, subsidiaries=subsidiary_ids, group=False,)
+            earnings = ex.submit(q.get_categories, categories=["Retained Earnings"], 
+                                 end_date=end_date, start_date=start_date, subsidiaries=subsidiary_ids, group=False,)
 
     if toggle_ai:
         story[1][1] += ["Insights", [[[claude.result()]]]]
     if save_data:
-        df = pd.DataFrame(data=categories.result() + income.result() + earnings.result())
+        df = DataFrame(data=categories.result() + income.result() + earnings.result())
         write_df([df], ["category", "accountsearchdisplayname"], sheets=["Position Summary"], 
                  path= directory + "/HealthCheck.xlsx")
 
@@ -303,15 +270,15 @@ def main(as_of:str, display_currency:str, fiscal_year:str, directory:str, subsid
 if __name__ == "__main__":
 
     test_date = "30-6-2026"
-    fiscal_year = "01-01-2026"
-    as_of = test_date.split("-")
-    fiscal_year = fiscal_year.split("-")
+    start_date = "01-01-2026"
+    end_date = test_date.split("-")
+    start_date = start_date.split("-")
 
     
 
-    main(as_of=             [as_of[0], as_of[1], as_of[2]], 
+    main(end_date=             [end_date[0], end_date[1], end_date[2]], 
          display_currency=  "GBP ($)" ,
-         fiscal_year=       [fiscal_year[0], fiscal_year[1], fiscal_year[2]], 
+         start_date=       [start_date[0], start_date[1], start_date[2]], 
          directory=         "/Users/chris/Documents/Documents/Future_of_Finance/", 
          subsidiaries=      ["Consolidated", "Subsidiary 1"],
          native_currency=   "GBP",

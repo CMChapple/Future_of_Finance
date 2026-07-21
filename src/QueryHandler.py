@@ -26,16 +26,28 @@ category_search = {
     "Current Assets" : f"a.{alias['acc-type']} IN ({alias['bank']},{alias['accounts_receivable']},{alias['other_current_assets']},{alias['unbilled_receivable']})",
 
     "Fixed Assets" : f"a.{alias['acc-type']} = {alias['fixed_assets']}",
-
     "Other Assets" : f"a.{alias['acc-type']} IN ({alias['other_assets']},{alias['deferred_expense']})",
 
     "Current Liabilities" : f"a.{alias['acc-type']} IN ({alias['accounts_payable']},{alias['credit_card']},{alias['other_current_liabilities']},{alias['deferred_revenue']})",
 
-    "Long-Term Liabilities" : f"a.{alias['acc-type']} = {alias['long_term_liabilities']}",
+    "Long-Term Liabilities" : f"a.{alias['acc-type']} IN ({alias['long_term_liabilities']})",
 
     "Net Income" : f"a.{alias['acc-type']} IN ({alias['income']},{alias['other_income']},{alias['expense']},{alias['other_expense']},{alias['cost_of_goods_sold']})",
 
-    "Retained Earnings" : f"a.{alias['acc-type']} IN ({alias['income']},{alias['other_income']},{alias['expense']},{alias['other_expense']},{alias['cost_of_goods_sold']})"
+    "Retained Earnings" : f"a.{alias['acc-type']} IN ({alias['income']},{alias['other_income']},{alias['expense']},{alias['other_expense']},{alias['cost_of_goods_sold']})",
+
+    "Accounts Receivable" : f"a.{alias["acc-number"]} IN ({alias["id_accounts_receivable"]})",
+    "Pledges Receivable" : f"a.{alias["acc-number"]} IN ({alias["id_pledges_receivable"]})",
+    "Grants Receivable" : f"a.{alias["acc-number"]} IN ({alias["id_grants_receivable"]})",
+    "Inventory Asset" : f"a.{alias["acc-number"]} IN ({alias["id_inventory"]})",
+    "Prepaid Expense" : f"a.{alias["acc-number"]} IN ({alias["id_prepaid_expense"]})",
+    "Tax on Sales" : f"a.{alias["acc-number"]} IN ({alias["id_tax_sales"]})",
+    "Tax on Purchases" : f"a.{alias["acc-number"]} IN ({alias["id_tax_purchase"]})",
+    "Accounts Payable" : f"a.{alias["acc-number"]} IN ({alias["id_accounts_payable"]})",
+    "Opening Balance / Equity" : f"a.{alias['acc-special']} in ({alias['opening_balance']})",
+    "Other Equity" : f"""a.accttype in ({alias['equity']})
+                        AND COALESCE(a.{alias['acc-special']}, '') NOT IN 
+                        ({alias['opening_balance']}, {alias['retained_earnings']})"""
 }
 
 def join_table(tables:list):
@@ -130,11 +142,9 @@ def getSubsidiary(names:list):
     """
     Returns the internal id for a subsidiary given its name.
 
-    :param name: The name of the chosen subsidiary
-    :type name: str
-    :returns: The subsidiary's internal id (a number, returned as a string), or
-        "" for "Consolidated" (which applies no subsidiary filter)
-    :rtype: dict
+    :param names: A list of the display names of the chosen subsidiaries
+    :returns: A dictionary with {Display_Name:Internal_ID} numerical ids are returned as strings, or '' for "Consolidated" which is ignored by subsidiary searching mechanics.
+    :rtype: Dictionary{str:str}
     """
     subsidiary_IDs = {}
     for name in names:
@@ -147,19 +157,15 @@ def getSubsidiary(names:list):
             subsidiary_IDs[name] = query(prompt)[0]["id"]
     return subsidiary_IDs
         
-def getCategories(categories: list, 
+def get_categories(categories: list, 
                   end_date: str, start_date = None, 
                   subsidiaries: dict = "",
                   group=True):
     """
-    Computes the as-of-date total for each requested balance-sheet category in
-    a single query.
+    Query for retrieving amount, category, period, and currency of transactions from a given set of predefined categories based on acc-type, acc-special, or acc-id depending on the category.
 
-    Query for retrieving amount, category, period, and currency of transactions from a given set of predefined categories based on acc-type. Currently defined categories are as follows, `Current Assets`, `Fixed Assets`, `Other Assets`, `Current Liabilities`, `Long-Term Liabilities` as well as `Net Income` and `Retained Earnings`. Please note that the last two are seperated as they have similar mechanics of the previous categories but lack similarity in data causing the inclusion to tear the data search window open causing massive loss of efficiency. It is recommended to call them seperately unless a fix is put in place.
-
-    :param categories: The category names to retrieve data for, `Current Assets`, `Fixed Assets`, `Other Assets`, `Current Liabilities`, `Long-Term Liabilities` as well as `Net Income` and `Retained Earnings`.
-    :param end_date: The "as of" date in a str with "DD/MM/YYYY" format
-    :param start_date: The start of the search, often the start of the fiscal year, in a str with "DD/MM/YYYY" format
+    :param categories: The category names to retrieve data for. A full list can be found and altered in the category_search variable of QueryHandler. It is recommended to keep Net Income and Retaind Earnings seperate from other categories due to their large size causing substantial performance decreases.
+    :param date: `start_date` is the lower bound of the query where `end_date` is the upper bound, often the fiscal year or period start and the current date or period end respectively. These are stored in Strings with the format "DD/MM/YYYY"
     :param subsidiaries: A dictionary containing the names and internal ids for requested subsidiaries in form `{name:str : internal_id:str}`. Each subsidiary is to be stored as a True/False string in its own column to allow for consolidated.
     :param group: A toggle for if the query is to be grouped or if it should return individual transactions. Please note that toggling off leads to massive decrease in performance so this should only be touched if the inention is to see line level transaction details such as for the XLSX data store mechanic.
     :returns: A list of dictionaries. Each dictionary is a single row of data containing a string name of the data being pulled as well as the data itself. The data retrieved is `category` with user requested categories, `amount` with the monetary activity, `period` with the closing date of the transactions period, `currency` with the currency of the transaction, and a 'True'/'False' for each subsidiary with the naming convention of `Subisidary 1` -> `subsidiary1`
@@ -326,84 +332,6 @@ def getSignificantAccounts(start_date:str, end_date:str, subsidiaries:str, head:
     WHERE ABS(amount) > 0
     ORDER BY category, amount DESC
     """
-    return query(prompt)
-
-def get_activities(start_date:str, end_date:str, subsidiaries:str, group=True):
-    """
-    Returns the operational activities for the cash flow statement
-    """
-
-    search = search_builder(start_date=start_date, end_date=end_date)
-    # Inner select defines the name, outer gets it from the query
-    select_inner, select_outer = subsidiary_grouping(subsidiaries)
-
-    if group:
-        group_by    = f"GROUP BY category, period, currency, {select_outer}"
-        amount      = "SUM(amount)"
-        select      = ""
-        order_by    = ""
-    else:
-        group_by    = ""
-        amount      = "amount"
-        select      = f", {alias["trans-name"]}, {alias["trans-date"]}, {alias["acc-name"]}"
-        order_by    = f"ORDER BY category, {alias["acc-name"]}, {alias["trans-date"]}"
-
-    # TODO This could probably be folded into getCategory if we put these cases into category search
-    account = f"""                    WHEN a.{alias["acc-number"]} IN ({alias["id_accounts_receivable"]})
-                        THEN 'Accounts Receivable'
-                    WHEN a.{alias["acc-number"]} IN ({alias["id_pledges_receivable"]})
-                        THEN 'Pledges Receivable' 
-                    WHEN a.{alias["acc-number"]} IN ({alias["id_grants_receivable"]})
-                        THEN 'Grants Receivable'
-                    WHEN a.{alias["acc-number"]} IN ({alias["id_inventory"]})
-                        THEN 'Inventory Asset'
-                    WHEN a.{alias["acc-number"]} IN ({alias["id_prepaid_expense"]})
-                        THEN 'Prepaid Expenses'
-                    WHEN a.{alias["acc-number"]} IN ({alias["id_tax_sales"]})
-                        THEN 'Tax on Sales'
-                    WHEN a.{alias["acc-number"]} IN ({alias["id_tax_purchase"]})
-                        THEN 'Tax on Purchases'
-                    WHEN a.{alias["acc-number"]} IN ({alias["id_accounts_payable"]})
-                        THEN 'Accounts Payable'
-                    WHEN {category_search["Fixed Assets"]}
-                        THEN 'Fixed Assets'
-                    WHEN {category_search['Other Assets']}
-                        THEN 'Other Assets'
-                    WHEN a.{alias['acc-type']} in ({alias["long_term_liabilities"]})
-                        THEN 'Long-Term Liabilities'
-                    WHEN a.{alias['acc-special']} in ({alias['opening_balance']}) 
-                        THEN 'Opening Balance / Equity'
-                    WHEN a.accttype in ({alias['equity']})
-                        AND COALESCE(a.{alias['acc-special']}, '') NOT IN 
-                        ({alias['opening_balance']}, {alias['retained_earnings']})
-                        THEN 'Other Equity'"""
-
-    prompt = f"""
-        WITH query AS (
-            SELECT
-                CASE {account}
-                END AS category,
-                CASE
-                    WHEN a.{alias["acc-number"]} IN ({alias["id_accounts_payable"]})
-                        THEN -1 * tal.{alias["tal-amount"]}
-                    ELSE -1 * tal.{alias["tal-amount"]} 
-                    END AS amount,
-                ap.{alias['ap_end']} AS period,
-                {currency},
-                {select_inner}{select}
-            FROM {join_table(['a', 't', 'tl', 'ap', 'c'])}
-            WHERE {search})
-        SELECT 
-            {amount} AS amount,
-            category,
-            period, 
-            currency,
-            {select_outer}{select}
-        FROM query
-        WHERE category IS NOT NULL
-        {group_by}
-        {order_by}
-        """
     return query(prompt)
 
 def get_cash(start_date, end_date, subsidiaries, group=True):
