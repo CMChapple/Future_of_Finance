@@ -67,15 +67,6 @@ No reports are required at this time.
 # If queries start returning a permission error after trimming, add it and retest.
 
 
-Per-query permission map
-========================
-getSubsidiary          : Lists:Subsidiaries
-getCategories          : Transactions(view)[VERIFY] + Lists:Accounts   (+ Lists:Subsidiaries only if filtered)
-getNetIncome           : Transactions(view)[VERIFY] + Lists:Accounts   (+ Lists:Subsidiaries only if filtered)
-getRetainedEarnings    : Transactions(view)[VERIFY] + Lists:Accounts   (+ Lists:Subsidiaries only if filtered)
-getSignificantAccounts : Transactions(view)[VERIFY] + Lists:Accounts   (+ Lists:Subsidiaries only if filtered)
-cashflow1b             : Transactions(view)[VERIFY] + Lists:Accounts   (+ Lists:Subsidiaries only if filtered)
-
 Global prerequisites (all queries): REST Web Services (Full), Login Using Access Tokens (Full).
 
 

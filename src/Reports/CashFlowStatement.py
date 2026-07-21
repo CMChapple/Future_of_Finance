@@ -47,7 +47,6 @@ def activity_summary(category_summary, subsidiaries, start_date, end_date, displ
 
         for item in data:                                              # For each item, if it is in the subsidiary
             if item[subsidiary.replace(" ", "").lower()] == 'True':
-                print(item)
 
                 currency  = item["currency"]
                 category  = item["category"]
@@ -107,7 +106,7 @@ def activity_summary(category_summary, subsidiaries, start_date, end_date, displ
     
 
 def build_table(start_date:str, end_date:str, subsidiaries:list, 
-                display_currency:str, forecasted_months:int, convert=False):
+                display_currency:str, convert=False):
     """
     Creates a concatenated table of operating, investing, and financing activity for the specified period, converting currencies in the process if desired.
 
@@ -117,7 +116,6 @@ def build_table(start_date:str, end_date:str, subsidiaries:list,
     :type subsidiaries: Dictionary{String:String}
     :param currencies: `native_currency` is the original currency and `display_currency` is the desired output currency. Both should be in the form of a the officially recognized three letter code (i.e. 'USD', 'GBP', 'EUR', etc.). Display currency must be passed additionally with " (chars)" where chars is the character(s) representing the currency (i.e. 'USD ($)', 'DKK (kr)'). Native currency may be passed in this way but has no effect/will be truncated.
     :type currencies: String
-    :param forecasted_months: #! this is actually incorrect logic now that I look back on it and need to fix
     :param convert: Gets wether the user wants the numbers converted over
 
     :returns: A tuple containing the constructed dataframe, and a two dimensional Dictionary containing {subsidiary: category: per-month average}
@@ -126,8 +124,8 @@ def build_table(start_date:str, end_date:str, subsidiaries:list,
 
     kwargs = {"start_date":start_date, "end_date": end_date, "subsidiaries":subsidiaries}
     with ThreadPoolExecutor(max_workers=2) as ex:
-        data = ex.submit(q.get_activities, **kwargs)
-        net_data = ex.submit(q.getCategories, categories=["Net Income"],  **kwargs)
+        data = ex.submit(q.get_categories, categories=['Accounts Receivable', 'Pledges Receivable', 'Grants Receivable', 'Inventory Asset', 'Prepaid Expense', 'Tax on Sales', 'Tax on Purchases', 'Accounts Payable', 'Fixed Assets', 'Other Assets', 'Long-Term Liabilities', 'Opening Balance / Equity', 'Other Equity'], **kwargs)
+        net_data = ex.submit(q.get_categories, categories=["Net Income"],  **kwargs)
 
     data                = data.result()
     net_data            = net_data.result()
@@ -137,13 +135,13 @@ def build_table(start_date:str, end_date:str, subsidiaries:list,
     average_month       = {}
 
     # Establishes the lines on which the DataFrame is partitioned, based off of assigned names, not NetSuite accounts
-    # TODO Perhaps splitting operating activity into three categories would allow for further abstraction and organization
     operating_accounts  = ["Accounts Receivable", "Pledges Receivable", 
                            "Grants Receivable", "Inventory Asset", "Prepaid Expenses", 
                            "Accounts Payable", "Total Adjustments",
                            "Net Income", "Tax on Sales", "Tax on Purchases"]
     investing_accounts  = ["Fixed Assets", "Other Assets"]
     financial_accounts  = ["Long-Term Liabilities", "Opening Balance / Equity", "Other Equity"]
+    month_range = len(df["period"].unique())
     
     ############################### OPERATING ACTIVITIES ###############################
     def operating_activities(subsidiary_data_agg : DataFrame):
@@ -169,7 +167,7 @@ def build_table(start_date:str, end_date:str, subsidiaries:list,
         operating_data.loc["TOTAL OPERATING ACTIVITIES", "amount"] = total_activity
         
         ### CALCULATE AVERAGE PER MONTHS
-        average_month = float(operating_data.loc["TOTAL OPERATING ACTIVITIES", "amount"] / forecasted_months)
+        average_month = float(operating_data.loc["TOTAL OPERATING ACTIVITIES", "amount"] / month_range)
 
         return operating_data, average_month
     
@@ -180,7 +178,7 @@ def build_table(start_date:str, end_date:str, subsidiaries:list,
         investing_data = investing_data.reindex(investing_accounts + ["TOTAL INVESTING ACTIVITIES"], fill_value=0)
         investing_data.loc["TOTAL INVESTING ACTIVITIES", "amount"] = investing_data["amount"].sum()
 
-        average_month = float(investing_data.loc["TOTAL INVESTING ACTIVITIES", "amount"] / forecasted_months)
+        average_month = float(investing_data.loc["TOTAL INVESTING ACTIVITIES", "amount"] / month_range)
 
         return investing_data, average_month
 
@@ -191,11 +189,10 @@ def build_table(start_date:str, end_date:str, subsidiaries:list,
         finance_data = finance_data.reindex(financial_accounts + ["TOTAL FINANCING ACTIVITIES"], fill_value=0)
         finance_data.loc["TOTAL FINANCING ACTIVITIES", "amount"] = finance_data["amount"].sum()
 
-        average_month = float(finance_data.loc["TOTAL FINANCING ACTIVITIES", "amount"] / forecasted_months)
+        average_month = float(finance_data.loc["TOTAL FINANCING ACTIVITIES", "amount"] / month_range)
 
         return finance_data, average_month
         
-    print(df)
     for subsidiary in subsidiaries:
         subsidiary_match = df[subsidiary.replace(" ", "").lower()] == "True"
         subsidiary_data = df[subsidiary_match][['amount', 'category', 'period', 'currency']]
@@ -311,7 +308,7 @@ def main(start_date:list,
               "start_date":start, "end_date":end, "convert":convert}
 
 
-    operating = build_table(forecasted_months=forecasted_months, **kwargs)
+    operating = build_table(**kwargs)
 
     category_detail = operating[0]
     average_months  = operating[1]
@@ -358,7 +355,7 @@ def main(start_date:list,
     kwargs = {"start_date": start, "end_date": end, "subsidiaries": subsidiary_ids, "group": False}
     if toggle_save:
         with ThreadPoolExecutor(max_workers=2) as ex:
-            active = ex.submit(q.get_activities, **kwargs)
+            active = ex.submit(q.get_categories, categories=['Accounts Receivable', 'Pledges Receivable', 'Grants Receivable', 'Inventory Asset', 'Prepaid Expense', 'Tax on Sales', 'Tax on Purchases', 'Accounts Payable', 'Fixed Assets', 'Other Assets', 'Long-Term Liabilities', 'Opening Balance / Equity', 'Other Equity'], **kwargs)
             bank = ex.submit(q.get_cash, **kwargs)
         active = DataFrame(active.result())
         bank = DataFrame(bank.result())
