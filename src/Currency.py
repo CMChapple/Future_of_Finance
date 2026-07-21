@@ -17,7 +17,6 @@ def convert_currency(amount:float, date:str, native_currency: str, display_curre
         :type amount: float
         :param date: The date of the conversion. Must be passed as a string of format "dd/mm/yyyy" and may be within 31 days of the closest logged exchange rate. 
         :type date: str
-        :rtype: float
         """
         convert_date = datetime.strptime(date, "%d/%m/%Y").date()
         iteration = 0
@@ -67,13 +66,3 @@ def as_currency(amount:float, currency:str, accuracy=2):
         return "-"
     else:
         return amount
-    
-def uncurrency(amount, currency):
-    if amount != "-" and amount != nan:
-        amount = str(amount)
-        sign = -1 if "(" in amount else 1
-        amount = re.sub(r"[^0-9.]", "", amount)
-        amount = float(amount) * sign
-    else:
-        amount = nan
-    return amount

@@ -1,3 +1,18 @@
+"""
+:author: Christopher Chapple
+:credits: Christopher Chapple
+:version: 0.26.7.21
+:maintainer: Christopher Chapple
+:email: christopher@cloudoingood.com
+:status: Development
+
+The Future of Finance — Excel Creator.
+
+A program that handles printing information from NetSuite onto excel sheets 
+to allow the viewer to manually verify the factuality of the report and do 
+more in depth analysis or trouble shoot sources of error
+"""
+
 if __name__ == "__main__":
     import sys, os
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -5,78 +20,84 @@ import pandas as pd
 from openpyxl.styles import PatternFill, Font
 from openpyxl import Workbook, load_workbook
 from openpyxl.utils.dataframe import dataframe_to_rows
-import openpyxl as xl
 from Styles import COLORS
 import QueryHandler as q
 
 
 
-def write_df(df, sections:list=None, indent=0, sheet="sheet1", path="/Users/chris/Documents/Documents/Future_of_Finance/sample.xlsx", main_call=True):
+def write_df(data:list, sections:list=None, indent=0, sheets="sheet1", path="/Users/chris/Documents/Documents/Future_of_Finance/sample.xlsx", main_call=True):
     
     wb = Workbook()
     ws = wb.active
-    ws.title = sheet
+    
 
     rows = []
 
-    df["amount"] = pd.to_numeric(df["amount"])
+    for i in range(len(data)):
+        df = data[i]
+        if main_call:
+            rows = []
+            ws = wb.create_sheet(sheets[i])
 
-    name = path.split("/")[-1].replace(".xlsx", "")
 
-    ### Reorder the columns to keep sections at the end
-    columns = df.columns.values.tolist()
-    for cat in sections:
-        columns.remove(cat)
-    columns += sections
+        df["amount"] = pd.to_numeric(df["amount"])
 
-    
-    ws["A1"] = f"{name} Data Sheet"
-    fill = PatternFill(start_color=COLORS["bgc"][1:], end_color=COLORS["bgc"][1:], fill_type="solid")
-    ws["A1"].fill = fill
-    ws["A1"].font = Font(color="FFFFFF", bold=True, size=18)
-    alph = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L']
-    last_column = alph[len(columns)-1]
-    ws.merge_cells(f"A1:{last_column}1")
-    
+        name = path.split("/")[-1].replace(".xlsx", "")
 
-    ws.append(columns)
-    fill = PatternFill(start_color=COLORS["fgc"][1:], end_color=COLORS["fgc"][1:], fill_type="solid")
-    for row in ws[f"A2:{last_column}2"]:
-        for cell in row:
-            cell.fill = fill
-            cell.font = Font(color="FFFFFF", bold=True, size=14)
+        ### Reorder the columns to keep sections at the end
+        columns = df.columns.values.tolist()
+        for cat in sections:
+            columns.remove(cat)
+        columns += sections[::-1]
 
-    
-    if sections:
-        selection = sections[0]
-        for section in df[selection].unique():                                  # For each section
-            section_df = df[df[selection] == section].drop(columns=selection)   # Get only the data from this section
-            n = len(columns) - indent - 1
-            rows.append([section_df["amount"].sum(), *(["-"] * n), section])
-            if len(sections) > 1:                                               # If there are more sub-sections
-                output = write_df(section_df,   # Then recursivley call the next sub-section
-                            sections=sections[1:],
-                            indent = indent + 1,
-                            sheet = sheet,
-                            path = path,
-                            main_call=False)
-                if output:
-                    rows += output
-            else:                                                               # Else (base case) write the section
-                for row in dataframe_to_rows(section_df, index=False, header=False):
-                    rows += [row]
-    else:                                                                 # If there are no sections, write all data
-        for row in dataframe_to_rows(section_df, index=False, header=False):
-            rows += [row]
-    
-    if main_call:
-        for row in rows:
-            if type(row) == list:
-                ws.append(row)
+        
+        ws["A1"] = f"{name} Data Sheet"
+        fill = PatternFill(start_color=COLORS["bgc"][1:], end_color=COLORS["bgc"][1:], fill_type="solid")
+        ws["A1"].fill = fill
+        ws["A1"].font = Font(color="FFFFFF", bold=True, size=18)
+        alph = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L']
+        last_column = alph[len(columns)-1]
+        ws.merge_cells(f"A1:{last_column}1")
+        
 
-        wb.save(path)
-    else:
-        return rows
+        ws.append(columns)
+        fill = PatternFill(start_color=COLORS["fgc"][1:], end_color=COLORS["fgc"][1:], fill_type="solid")
+        for row in ws[f"A2:{last_column}2"]:
+            for cell in row:
+                cell.fill = fill
+                cell.font = Font(color="FFFFFF", bold=True, size=14)
+
+        
+        if sections:
+            selection = sections[0]
+            for section in df[selection].unique():                                  # For each section
+                section_df = df[df[selection] == section].drop(columns=selection)   # Get only the data from this section
+                n = len(columns) - 2
+                rows.append([section_df["amount"].sum(), *(["-"] * n), section])
+                if len(sections) > 1:                                               # If there are more sub-sections
+                    output = write_df([section_df],   # Then recursivley call the next sub-section
+                                sections=sections[1:],
+                                indent = indent + 1,
+                                sheets = [sheets[i]],
+                                path = path,
+                                main_call=False)
+                    if output:
+                        rows += output
+                else:                                                               # Else (base case) write the section
+                    for row in dataframe_to_rows(section_df, index=False, header=False):
+                        rows += [row]
+        else:                                                                 # If there are no sections, write all data
+            for row in dataframe_to_rows(section_df, index=False, header=False):
+                rows += [row]
+        
+        if main_call:
+            for row in rows:
+                if type(row) == list:
+                    ws.append(row)
+        else:
+            return rows
+    wb.remove(wb.active)
+    wb.save(path)
                 
     
 

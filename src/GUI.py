@@ -3,7 +3,7 @@
 """
 @author: Christopher Chapple
 @credits: Christopher Chapple, Serhii Tymoshenko
-@version 0.26.7.3
+@version 0.26.7.20
 @maintainer: Christopher Chapple
 @email: christopher@cloudoingood.com
 @status Development

@@ -26,6 +26,7 @@ trans-accounting_line=transactionaccountingline
 trans-currency=currency
 trans-date=trandate
 trans-id=id
+trans-name=tranid
 trans-period=postingperiod
 
 ### Transaction Accounting Line
