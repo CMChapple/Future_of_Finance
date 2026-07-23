@@ -373,7 +373,7 @@ def main(start_date:list,
             forecasts[subsidiary] = format_df(forecasts[subsidiary])
 
     story = [f'<font color="{COLORS["fgc"]}">Consolidated Cash Flow Statement</font>',
-            [f"{start_date[0]} {months[int(start_date[1])]}, {start_date[2]} to {end_date[0]} {months[int(end_date[1])]}, {end_date[2]}",
+            [f"{start_date[0]} {months[int(start_date[1])]}, {start_date[2]} to {end_date[0]} {months[int(end_date[1])]}, {end_date[2]} | Currency {display_currency}",
                 [[[[disclaimer]]],
                     "Section 1 - Cash Flow Summary",
                     ["Cash Flow Summary",

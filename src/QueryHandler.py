@@ -423,7 +423,7 @@ def get_cash(start_date, end_date, subsidiaries, group=True):
     return query(prompt)
 
 
-def get_budget(start_date, end_date, subsidiaries, group=True):
+def get_budget(start_date, end_date, subsidiaries, group=True, budget=2):
     """
     Query for retrieving the budget for selected accounts, also retrieving the period, currency, 
     """
@@ -445,7 +445,7 @@ def get_budget(start_date, end_date, subsidiaries, group=True):
                     THEN 'Operating Expenses' 
                     WHEN a.{alias['acc-type']} IN ({alias['other_expense']})
                     THEN 'Other Expenses'
-                END                     AS category,
+                END                     AS category,  
                 b.total                 AS amount,
                 ap.startdate            AS period,
                 p.{alias['acc-name']}   AS parent,
@@ -453,14 +453,15 @@ def get_budget(start_date, end_date, subsidiaries, group=True):
                 {select_inner}
             FROM    {join_table(['a', 'c', 'ap', 'p'], basis='b')}
             WHERE   ap.startdate    >= TO_DATE('{start_date}', 'DD/MM/YYYY')
-                AND ap.enddate      <= TO_DATE('{ end_date }', 'DD/MM/YYYY'))
+                AND ap.enddate      <= TO_DATE('{ end_date }', 'DD/MM/YYYY')
+                AND b.category      = {budget})
         SELECT 
             name,
             currency,
             category,
             period,
-            SUM(amount) AS amount,
-            parent,
+            SUM(amount)                 AS amount,
+            COALESCE(parent, category)  AS parent,
             {select_outer}
         FROM budget
         WHERE category IS NOT NULL 
@@ -513,8 +514,12 @@ def get_actual(start_date, end_date, subsidiaries, group=True):
             currency,
             category,
             period,
-            SUM(amount) AS amount,
-            parent,
+            CASE
+                WHEN category IN ('Income', 'Other Income')
+                THEN SUM(amount) * -1
+                ELSE SUM(amount)
+            END AS amount,
+            COALESCE(parent, category) AS parent,
             {select_outer}
         FROM actual
         WHERE category IS NOT NULL 
@@ -539,6 +544,8 @@ if __name__ == "__main__":
     kwargs = {"start_date": start_date, "end_date": end_date, "subsidiaries": subsidiaries, "group": group}
 
     output = get_budget(start_date, end_date, subsidiaries)
+    for line in output:
+        print(line)
     red_print(DataFrame().from_dict(split_dict(output, "name", "Consolidated", "GBP", columns=["category", 'parent']), 'index'))
 
     output = get_actual(start_date, end_date, subsidiaries)

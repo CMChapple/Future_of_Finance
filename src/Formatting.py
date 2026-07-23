@@ -12,8 +12,8 @@ Houses a wide range of general use formatting tools in order to have a reliable 
 """
 
 
-from numpy import nan
-from Currency import convert_currency
+from pandas     import isna
+from Currency   import convert_currency
 
 # Central color palette so the whole UI can be re-themed from one place.
 COLOR_OFFSET = 20
@@ -47,18 +47,20 @@ def as_currency(amount, currency:str, accuracy=2):
     """Takes a float and a currency and returns the float in
     $x,xxx.xx or ($x,xxx.xx) format ($ being an example symbol)
     """
-    if amount == nan:
-        return nan
-    elif amount >= 0:
+    if isna(amount):
+        return "-"
+    elif amount > 0:
         amount = float(amount)
         return f"{currency}{amount:,.2f}"
     elif amount < 0:
         amount = float(amount)
         return f"({currency}{-1*amount:,.2f})"
     else:
-        return amount
+        return "-"
     
 def percentage(probability:float):
+    if isna(probability):
+        return "-"
     return f"{probability*100:.2f}%"
 
 def red_print(text, color=text_colors['RED']):
