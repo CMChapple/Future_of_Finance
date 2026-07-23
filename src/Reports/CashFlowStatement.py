@@ -1,7 +1,7 @@
 """
 :author: Christopher Chapple
 :credits: Christopher Chapple
-:version: 0.26.7.20
+:version: 0.26.7.22
 :maintainer: Christopher Chapple
 :email: christopher@cloudoingood.com
 :status: Development
@@ -24,7 +24,7 @@ from numpy import nan
 from API_Clients.ClaudeClient import ask
 from Currency import convert_dataframe, as_currency, convert_currency
 from Reports.PDF_Creator import buildPDF
-from Styles import COLORS, text_colors, red_print, months
+from Formatting import COLORS, text_colors, red_print, months
 from Reports.ExcelCreator import write_df as to_excel
 import QueryHandler as q
 from concurrent.futures import ThreadPoolExecutor

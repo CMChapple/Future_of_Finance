@@ -20,7 +20,7 @@ import pandas as pd
 from openpyxl.styles import PatternFill, Font
 from openpyxl import Workbook, load_workbook
 from openpyxl.utils.dataframe import dataframe_to_rows
-from Styles import COLORS
+from Formatting import COLORS
 import QueryHandler as q
 
 

@@ -8,11 +8,20 @@ acc-desc=description
 acc-number=acctnumber
 acc-type=accttype
 acc-special=sspecacct
+acc-parent=parent
 
 ### Accounting Period
 accounting_period_table=accountingperiod
 ap_end=enddate
 acp-id=id
+
+### Budget
+budget=budgets
+bug-account=account
+bug-amount=total
+bug-period=year
+bug-subsidiary=subsidiary
+bug-currency=currency
 
 ### Currency
 currency-table=currency

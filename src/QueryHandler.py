@@ -1,7 +1,7 @@
 """
 :author: Christopher Chapple
 :credits: Christopher Chapple
-:version: 0.26.7.21
+:version: 0.26.7.23
 :maintainer: Christopher Chapple
 :email: christopher@cloudoingood.com
 :status: Development
@@ -18,7 +18,8 @@ mess of importing reports into reports.
 
 from API_Clients.NetSuiteClient import query
 from Alias import alias
-from Styles import red_print
+from Formatting import split_dict, red_print
+from pandas import DataFrame
 
 currency = f"c.{alias['cur-symbol']} || ' (' || c.{alias['cur-icon']} || ')' AS currency"
 
@@ -50,50 +51,87 @@ category_search = {
                         ({alias['opening_balance']}, {alias['retained_earnings']})"""
 }
 
-def join_table(tables:list):
+def join_table(tables:list, basis="tal"):
     """
     ## Join Table
     Creates a table using inner joins to further remove risk of minor errors. Takes a list of string table names and creates a FROM/JOIN statement but does not include FROM keyword. Transaction Accounting Line is always given as it is required for most other joins. Takes (as either name or code)
-    ### Tables
-    - transaction accounting line (tal)<br>Included by default, required for non ap joins
+    :param basis:
+    - tal   = transaction accounting line
+    - b     = budgets
+
+    :param tables: A list that can take the following parameters, depending on the selected basis <br>
+
+    
+    ### TAL TABLES
     - account (a)<br>Required for identifying entities
     - transaction (t)<br>Required for dates and accounting period searches
     - transaction line (tl)<br>Required for subsidiary searches
     - accounting period (ap)<br>Required for period dates used for currency conversions. Uses transactions as a dependency
     - currency (c) <br>Required for currency conversions, uses transactions as a dependency
-    ### Proper Call
-    FROM {join_table(['a', 't', 'tl', 'ap', 'c'])}
+    ### BUDGET TABLES
+    - accounting period (ap)
+    - currency (c)
+    - account (a)
+    ### Proper Call Example
+    FROM {join_table(['a', 't', 'tl', 'ap', 'c'], basis='tal')}
 
     :rtype: String
     :returns: A SQL statement fragment used as FROM {join_table(['tables'])}"""
 
-    joined = f"{alias['trans-accounting_line']} tal"
-    if "account" in tables or "a" in tables:
-        joined += f"""        
-        INNER JOIN {alias['acc-table']} AS a
-            ON tal.{alias['tal-account']} = a.{alias['acc-id']}"""
-        
-    if "transaction" in tables or "t" in tables:
-        joined += f"""        
-        INNER JOIN {alias['trans-table']} AS t
-            ON tal.{alias['tal-transaction']} = t.{alias['trans-id']}"""
-        
-    if "transaction line" in tables or "tl" in tables:
-        joined += f"""        
-        INNER JOIN {alias['trans_line-table']} AS tl
-            ON tal.{alias['tal-transaction']} = tl.{alias['trans_line-transaction']}
-            AND tal.{alias['tal-trans-line']} = tl.{alias['trans_line-id']}"""
-        
-    if "accounting period" in tables or "ap" in tables:
-        joined += f"""        
-        INNER JOIN {alias['accounting_period_table']} AS ap
-            ON ap.{alias['acp-id']} = t.{alias['trans-period']}"""
-        
-    if "currency" in tables or 'c' in tables:
+    if basis == 'tal':
+        joined = f"{alias['trans-accounting_line']} tal"
+
+        if "account" in tables or "a" in tables:
+            joined += f"""        
+            INNER JOIN {alias['acc-table']} AS a
+                ON tal.{alias[f'tal-account']} = a.{alias['acc-id']}"""
+
+        if "transaction" in tables or "t" in tables:
+            joined += f"""        
+            INNER JOIN {alias['trans-table']} AS t
+                ON tal.{alias['tal-transaction']} = t.{alias['trans-id']}"""
+
+        if "transaction line" in tables or "tl" in tables:
+            joined += f"""        
+            INNER JOIN {alias['trans_line-table']} AS tl
+                ON tal.{alias['tal-transaction']} = tl.{alias['trans_line-transaction']}
+                AND tal.{alias['tal-trans-line']} = tl.{alias['trans_line-id']}"""
+
+        if "accounting period" in tables or "ap" in tables:
+            joined += f"""        
+            INNER JOIN {alias['accounting_period_table']} AS ap
+                ON ap.{alias['acp-id']} = t.{alias['trans-period']}"""
+
+        if "currency" in tables or 'c' in tables:
+            joined += f"""
+            INNER JOIN {alias['currency-table']} AS c
+                on t.{alias['trans-currency']} = c.{alias['cur-id']}
+            """
+                
+    elif basis == 'b':
+        joined = f"{alias['budget']} b"
+
+        if "account" in tables or "a" in tables:
+            joined += f"""        
+            INNER JOIN {alias['acc-table']} AS a
+                ON b.{alias[f'bug-account']} = a.{alias['acc-id']}"""
+
+        if "accounting period" in tables or "ap" in tables:
+            joined += f"""        
+            INNER JOIN {alias['accounting_period_table']} AS ap
+                ON ap.{alias['acp-id']} = b.{alias['bug-period']}"""
+
+        if "currency" in tables or 'c' in tables:
+            joined += f"""
+            INNER JOIN {alias['currency-table']} AS c
+                on b.{alias['bug-currency']} = c.{alias['cur-id']}
+            """
+    if "parent" in tables or 'p' in tables:
         joined += f"""
-        INNER JOIN {alias['currency-table']} AS c
-            on t.{alias['trans-currency']} = c.{alias['cur-id']}
+        LEFT JOIN {alias['acc-table']} AS p
+            on a.{alias['acc-parent']} = p.{alias['acc-id']}
         """
+             
     return joined
 
 def querifyVar(start_date:str=None, end_date:str=None):
@@ -124,7 +162,7 @@ def search_builder(start_date:str=None, end_date:str=None, subsidiary_ids:str=No
         """
     return search
 
-def subsidiary_grouping(subsidiaries):
+def subsidiary_grouping(subsidiaries, pointer='transaction_line'):
     grouping = []
     subs = []
     for subsidiary in subsidiaries:
@@ -134,7 +172,12 @@ def subsidiary_grouping(subsidiaries):
             grouping += ["'True' AS consolidated"]
             subs += ['consolidated']
         else:
-            grouping +=[f"\n                 CASE WHEN tl.{alias["trans_line-subsidiary"]} = {subsidiary_id} THEN 'True' ELSE 'False' END AS {subsidiary}"]
+            id = ""
+            if pointer == 'transaction_line':
+                id = f"tl.{alias["trans_line-subsidiary"]}"
+            elif pointer == 'b':
+                id = f"b.{alias["bug-subsidiary"]}"
+            grouping +=[f"\n                 CASE WHEN {id} = {subsidiary_id} THEN 'True' ELSE 'False' END AS {subsidiary}"]
             subs += {subsidiary}
     return ", ".join(grouping), ", ".join(subs)
 
@@ -205,13 +248,14 @@ def get_categories(categories: list,
     output = []
 
     if len(categories): # Runs if there is an item in categories (len!=0)
-        prompt = f"""
+        prompt = f"""--sql --(tag for python-string-sql plugin)
             WITH classified AS
                 (SELECT
-                    {classify} AS category,
-                    tal.{alias["tal-amount"]} AS amount,
-                    ap.enddate AS period, {select_subsidiaries} {select},
-                    {currency},
+                    {classify}                  AS category,
+                    tal.{alias["tal-amount"]}   AS amount,
+                    ap.enddate                  AS period, 
+                    {currency}
+                    {select_subsidiaries} {select}
                 FROM {join_table(['a', 't', 'tl', 'ap', 'c'])}
                 WHERE {search})
             SELECT
@@ -227,7 +271,7 @@ def get_categories(categories: list,
             WHERE category IS NOT NULL
             {group_by}
             {order_by}
-            """
+            ;"""
         output += query(prompt)
 
     ####################### RETAINED EARNINGS #######################
@@ -235,7 +279,8 @@ def get_categories(categories: list,
         search = search_builder()
         fy_date, as_of = querifyVar(start_date, end_date)
         order_by = order_by.replace("category,", "")
-        prompt = f"""WITH query AS (
+        prompt = f"""--sql --(tag for python-string-sql plugin)
+        WITH query AS (
             SELECT 
                 'Retained Earnings' AS category,
                 tal.{alias["tal-amount"]} AS amount,
@@ -252,14 +297,14 @@ def get_categories(categories: list,
         FROM query
         {group_by}
         {order_by}
-        """
+        ;"""
         print(prompt)
         output += query(prompt)
     
     ####################### NET INCOME #######################
     if net_income:
         order_by = order_by.replace("category,", "")
-        prompt = f"""
+        prompt = f"""--sql --(tag for python-string-sql plugin)
         WITH query AS (
             SELECT 
                 -1 * tal.{alias["tal-amount"]} AS amount,
@@ -279,7 +324,7 @@ def get_categories(categories: list,
             {select_names} {select}
         FROM query
         {group_by}, currency
-        {order_by}"""
+        {order_by};"""
         output += query(prompt)
     return output
 
@@ -288,7 +333,7 @@ def getSignificantAccounts(start_date:str, end_date:str, subsidiaries:str, head:
     search = search_builder(end_date=end_date)
     select_inner, select_outer = subsidiary_grouping(subsidiaries)
 
-    prompt = f"""
+    prompt = f"""--sql --(tag for python-string-sql plugin)
     WITH classified AS (
         SELECT
             CASE
@@ -332,7 +377,7 @@ def getSignificantAccounts(start_date:str, end_date:str, subsidiaries:str, head:
     FROM aggregated
     WHERE ABS(amount) > 0
     ORDER BY category, amount DESC
-    """
+    ;"""
     return query(prompt)
 
 def get_cash(start_date, end_date, subsidiaries, group=True):
@@ -351,7 +396,7 @@ def get_cash(start_date, end_date, subsidiaries, group=True):
         select      = f", {alias["trans-name"]}, {alias["trans-date"]}, {alias["acc-name"]}"
         order_by    = f"ORDER BY category, {alias["acc-name"]}, {alias["trans-date"]}"
 
-    prompt=f"""
+    prompt=f"""--sql --(tag for python-string-sql plugin)
             WITH query AS (
                 SELECT
                     CASE 
@@ -374,15 +419,127 @@ def get_cash(start_date, end_date, subsidiaries, group=True):
                 {select_outer}
             FROM query
             {group_by}
-            {order_by}"""
+            {order_by};"""
     return query(prompt)
+
+
+def get_budget(start_date, end_date, subsidiaries, group=True):
+    """
+    Query for retrieving the budget for selected accounts, also retrieving the period, currency, 
+    """
+
+    select_inner, select_outer = subsidiary_grouping(subsidiaries, 'b')
+
+    prompt = f"""--sql --(tag for python-string-sql plugin)
+        WITH budget AS (
+            SELECT 
+                a.{alias['acc-name']}   AS name,
+                CASE
+                    WHEN a.{alias['acc-type']} IN ({alias['income']})
+                    THEN 'Income'
+                    WHEN a.{alias['acc-type']} IN ({alias['cost_of_goods_sold']})
+                    THEN 'Cost of Service'
+                    WHEN a.{alias['acc-type']} IN ({alias['other_income']})
+                    THEN 'Other Income'
+                    WHEN a.{alias['acc-type']} IN ({alias['expense']})
+                    THEN 'Operating Expenses' 
+                    WHEN a.{alias['acc-type']} IN ({alias['other_expense']})
+                    THEN 'Other Expenses'
+                END                     AS category,
+                b.total                 AS amount,
+                ap.startdate            AS period,
+                p.{alias['acc-name']}   AS parent,
+                {currency},
+                {select_inner}
+            FROM    {join_table(['a', 'c', 'ap', 'p'], basis='b')}
+            WHERE   ap.startdate    >= TO_DATE('{start_date}', 'DD/MM/YYYY')
+                AND ap.enddate      <= TO_DATE('{ end_date }', 'DD/MM/YYYY'))
+        SELECT 
+            name,
+            currency,
+            category,
+            period,
+            SUM(amount) AS amount,
+            parent,
+            {select_outer}
+        FROM budget
+        WHERE category IS NOT NULL 
+            AND amount != 0
+        GROUP BY
+            name, 
+            category, 
+            currency,
+            period,
+            parent,
+            {select_outer}
+            
+    ;"""
+    return(query(prompt))
+
+def get_actual(start_date, end_date, subsidiaries, group=True):
+    """
+    Query for retrieving the budget for selected accounts, also retrieving the period, currency, 
+    """
+
+    select_inner, select_outer = subsidiary_grouping(subsidiaries, 'transaction_line')
+
+    prompt = f"""--sql --(tag for python-string-sql plugin)
+        WITH actual AS (
+            SELECT 
+                a.{alias['acc-name']}   AS name,
+                CASE
+                    WHEN a.{alias['acc-type']} IN ({alias['income']})
+                    THEN 'Income'
+                    WHEN a.{alias['acc-type']} IN ({alias['cost_of_goods_sold']})
+                    THEN 'Cost of Service'
+                    WHEN a.{alias['acc-type']} IN ({alias['other_income']})
+                    THEN 'Other Income'
+                    WHEN a.{alias['acc-type']} IN ({alias['expense']})
+                    THEN 'Operating Expenses' 
+                    WHEN a.{alias['acc-type']} IN ({alias['other_expense']})
+                    THEN 'Other Expenses'
+                END                         AS category,
+                tal.{alias['tal-amount']}   AS amount,
+                ap.startdate                AS period,
+                p.{alias['acc-name']}       AS parent,
+                {currency},
+                {select_inner}
+            FROM    {join_table(['a', 'c', 'ap', 'p', 't', 'tl'], basis='tal')}
+            WHERE   tal.posting      = 'T'
+                AND ap.startdate    >= TO_DATE('{start_date}', 'DD/MM/YYYY')
+                AND ap.enddate      <= TO_DATE('{ end_date }', 'DD/MM/YYYY'))
+        SELECT 
+            name,
+            currency,
+            category,
+            period,
+            SUM(amount) AS amount,
+            parent,
+            {select_outer}
+        FROM actual
+        WHERE category IS NOT NULL 
+            --AND amount != 0
+        GROUP BY
+            name, 
+            category, 
+            currency,
+            period,
+            parent,
+            {select_outer}
+            
+    ;"""
+    return(query(prompt))
+
 
 if __name__ == "__main__":
     start_date = "01/01/2026"
-    end_date = "31/07/2026"
+    end_date = "31/12/2026"
     subsidiaries = {"Consolidated": "", "Subsidiary 1": "4", "Subsidiary 2": "5"}
     group = False
     kwargs = {"start_date": start_date, "end_date": end_date, "subsidiaries": subsidiaries, "group": group}
-    # print(get_cash(**kwargs))
 
-    
+    output = get_budget(start_date, end_date, subsidiaries)
+    red_print(DataFrame().from_dict(split_dict(output, "name", "Consolidated", "GBP", columns=["category", 'parent']), 'index'))
+
+    output = get_actual(start_date, end_date, subsidiaries)
+    print(DataFrame().from_dict(split_dict(output, "name", "Consolidated", "GBP", columns=["category", 'parent']), 'index'))

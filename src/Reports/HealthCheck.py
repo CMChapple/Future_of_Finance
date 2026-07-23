@@ -1,7 +1,7 @@
 """
 :author: Christopher Chapple
 :credits: Christopher Chapple, Serhii Tymoshenko
-:version: 0.26.7.21
+:version: 0.26.7.22
 :maintainer: Christopher Chapple
 :email: christopher@cloudoingood.com
 :status: Development
@@ -22,9 +22,11 @@ from concurrent.futures import ThreadPoolExecutor
 from API_Clients.ClaudeClient import ask
 from Reports.ExcelCreator import write_df
 from Reports.PDF_Creator import buildPDF
-from Styles import COLORS, percentage, red_print
+from Formatting import COLORS, percentage, red_print, split_dict
 import QueryHandler as q
 from Currency import convert_currency, as_currency
+
+
 
 
 def main(start_date:list, display_currency:str, end_date:list, directory:list, subsidiaries:list, native_currency=None, convert=True, toggle_ai=False, save_data=True):
@@ -54,39 +56,6 @@ def main(start_date:list, display_currency:str, end_date:list, directory:list, s
 
     # Gets a dictionary of subsidiary display names and their respective internal IDs
     subsidiary_ids = q.getSubsidiary(subsidiaries)
-
-
-    def split_dict(data:list, index:str, subsidiary:str, template:list = None, columns:list = None):
-        """Takes a list of dictionaries and converts it into a singular dictionary consisting of nested dictionaries to allow for better navigation of the data without relying on DataFrames. Data is filtered by subsidiary then sorted by the defined column.
-
-        :param data: A list of dictionaries that contains the data to be filtered and sorted. Can be taken directly from a QueryHandler method without cleaning. Must contain a currency, index, period, and amount column
-        :param index: The category that will be used as the index of the nested dictionaries
-        :param subsidiary: The display name of the subsidiary that is to be used as a filter
-        :param template: An optional predefined index that will autofill with zeros
-        :param columns: An optional list of columns which will perserve the values of rows. If left as None only the amount will be returned
-        """
-        
-        data_store = {item:0 for item in template} if template else {}
-        for item in data:
-            if item[subsidiary.replace(" ", "").lower()] == 'True':
-                currency    = item["currency"]
-                category    = item[index]
-                period      = item["period"]
-                amount      = item["amount"]
-
-                amount      = convert_currency(amount, period, currency, display_currency) if convert else amount
-                
-                if not columns:
-                    if category in data_store.keys():
-                        data_store[category] += amount
-                    else:
-                        data_store[category] = amount
-                else:
-                    if category in data_store.keys():
-                        data_store[category]["amount"] += amount
-                    else:
-                        data_store[category] = {"amount": amount, **{column: item[column] for column in columns}}
-        return data_store
 
 
     def callQueries():
@@ -140,7 +109,7 @@ def main(start_date:list, display_currency:str, end_date:list, directory:list, s
         df = DataFrame()
 
         for subsidiary in subsidiaries:
-            data_store = split_dict(summary, "category", template=all_categories, subsidiary=subsidiary)
+            data_store = split_dict(summary, "category", subsidiary, display_currency, convert, template=all_categories)
 
             data_store["Total Assets"]      = (data_store["Current Assets"] + 
                                                data_store["Fixed Assets"] + 
