@@ -21,7 +21,7 @@ from PIL import Image, ImageTk, ImageDraw
 from Reports.HealthCheck import main as health_check
 from Reports.CashFlowStatement import main as cash_flow
 from API_Clients.NetSuiteClient import query
-from Styles import COLORS, BASE_FONT
+from Formatting import COLORS, BASE_FONT
 from Alias import settings
 import QueryHandler as q
 

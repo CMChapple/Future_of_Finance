@@ -254,7 +254,7 @@ def get_categories(categories: list,
                     {classify}                  AS category,
                     tal.{alias["tal-amount"]}   AS amount,
                     ap.enddate                  AS period, 
-                    {currency}
+                    {currency},
                     {select_subsidiaries} {select}
                 FROM {join_table(['a', 't', 'tl', 'ap', 'c'])}
                 WHERE {search})

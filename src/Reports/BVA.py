@@ -21,7 +21,7 @@ from Reports.PDF_Creator    import buildPDF as build_pdf
 from Reports.ExcelCreator   import write_df as build_xl
 from Currency               import convert_currency
 
-from pandas                 import DataFrame, NA, to_numeric
+from pandas                 import DataFrame, NA, to_numeric, set_option
 
 def budget_details(start_date:str, end_date:str, subsidiaries:list, toggle_convert:bool, currency:str):
     """
@@ -148,7 +148,19 @@ def budget_details(start_date:str, end_date:str, subsidiaries:list, toggle_conve
         df['variance']  = to_numeric(df['variance']).map(as_currency, currency=currency[3:].strip("( )"))
         df['var %']     = to_numeric(df['var %']).map(percentage)
         # df['category'] = df.index
-        red_print(df, text_colors['MAGENTA'])   
+        set_option('display.max_colwidth', None)
+        red_print(df, text_colors['MAGENTA']) 
+        for i in range(df.index.nlevels):
+            red_print(df.index.get_level_values(i))
+
+        for col1 in df.index.get_level_values(0).unique():
+            print(col1)
+            select = df[df.index.get_level_values(0) == col1]
+            for col2 in select.index.get_level_values(1).unique():
+                print("   " * 1 + col2)
+                select = df[df.index.get_level_values(1) == col2]
+                for col3 in select.index.get_level_values(2).unique():
+                    print("   " * 2 + col3)
 
         summary_df = DataFrame().from_dict(summary, 'index')
         summary_df['actual']   = to_numeric(summary_df['actual'])  .map(as_currency, currency=currency[3:].strip("( )"))

@@ -7,6 +7,7 @@ import QueryHandler as q
 import time
 import datetime
 from Reports.HealthCheck import main as hc
+from Reports.CashFlowStatement import main as cash_flow
 import pandas as pd
 from currency_converter import CurrencyConverter
 c = CurrencyConverter()
@@ -49,7 +50,18 @@ def hcTimeTrial(reps = 10):
     print(times.to_string())
 
 
+def cash_flow_timetrial(reps = 20):
+    kwargs = {"end_date": ["31", "7", "2026"], "display_currency": "GBP ($)", "start_date": ["1", "1", "2026"], "directory":"", "subsidiaries":["Consolidated", "Subsidiary 1", "Subsidiary 2"], "toggle_ai": True, "toggle_save":True, "toggle_forecast": True, "forecasted_months": 6, "growth": 0.02, "convert": False}
+    times = pd.Series()
+    for i in range(reps):
+        print(i)
+        a = recordTime(cash_flow,kwargs)
+        times._set_value(i, a)
+    print(times.describe())
+    print(times.to_string())
 
+
+cash_flow_timetrial()
 # end_date="30-06-2026"
 # start_date= "01-01-2026"
 # subsidiary_ids = {"Consolidated": '', "Subsidiary 1": "4"}

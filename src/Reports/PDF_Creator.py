@@ -3,7 +3,7 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.enums import TA_CENTER
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Table, TableStyle
 from Formatting import COLORS
-from pandas import DataFrame
+from pandas import DataFrame, MultiIndex
 
 
 # A4 dimensions, unpacked so the page-drawing callback can reference them.
@@ -13,27 +13,9 @@ PAGE_WIDTH, PAGE_HEIGHT = A4
 BANNER_HEIGHT = 100
 margins = (32, 50)
 
-
-
-def draw_first_page(canvas, doc):
-    """Draw a teal banner across the top of page 1.
-
-    Hooked in via onFirstPage below. ReportLab runs this at the *start* of the
-    page, before the story's flowables are laid down, so the rectangle lands
-    behind the title text rather than on top of it.
-    """
-    canvas.saveState()
-    canvas.setFillColor(COLORS["bgc"])
-    # rect(x, y, width, height): anchored at the bottom-left, so start
-    # BANNER_HEIGHT down from the top and fill the full page width.
-    pad = 10
-    canvas.rect(pad, PAGE_HEIGHT - BANNER_HEIGHT - pad, PAGE_WIDTH - 2 * pad, BANNER_HEIGHT,
-                stroke=0, fill=1)
-    canvas.restoreState()
-
 styles = getSampleStyleSheet()
-
 styles["Normal"].spaceAfter = 12 # Creates a space after paragraphs
+styles["Normal"].fontSize = 8
 
 # Adds a new style for the subheader
 styles.add(ParagraphStyle(
@@ -45,15 +27,28 @@ styles.add(ParagraphStyle(
     textColor="#e6e6e6",
 ))
 
+
+def draw_first_page(canvas, doc):
+    canvas.saveState()
+    canvas.setFillColor(COLORS["bgc"])
+    # rect(x, y, width, height): anchored at the bottom-left, so start
+    # BANNER_HEIGHT down from the top and fill the full page width.
+    pad = 10
+    canvas.rect(pad, PAGE_HEIGHT - BANNER_HEIGHT - pad, PAGE_WIDTH - 2 * pad, BANNER_HEIGHT,
+                stroke=0, fill=1)
+    canvas.restoreState()
+
+
+
+
+
 tableStyle = [
     # Header row: teal background, light accent text, bold.
     ("BACKGROUND",    (0, 0), (-1, 0), COLORS["bgc"]),
     ("BACKGROUND",    (0, 1), (0, -1), COLORS["fgcb"]),
     ("TEXTCOLOR",     (0, 0), (-1, 0), COLORS["fgc"]),
     ("FONTNAME",      (0, 0), (-1, 0), "Helvetica-Bold"),
-    # Numbers read better flush-right.
-    ("ALIGN",         (1, 0), (-1, -1), "RIGHT"),
-    # No grid lines — keep it clean; just a little padding so cells breathe.
+    ("ALIGN",         (1, 0), (-1, -1), "RIGHT"),     # Flushes data to the right
     ("TOPPADDING",    (0, 0), (-1, -1), 4),
     ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
     ("LEFTPADDING",   (0, 0), (-1, -1), 8),
@@ -65,7 +60,24 @@ tableOrigin = tableStyle[:]
 
 
 
-def buildTable(dataframe: DataFrame):
+def build_multiindex(data:DataFrame, level):
+    table_data = []
+    data
+    index = data.index.get_level_values(0)
+    for item in index.unique():
+        print(item)
+        select_data = data[index == item]
+        select_data.index = select_data.index.map(lambda x: "".join("   " * level) + "".join(x))
+        if data.index.nlevels == 1:
+            ""
+        else:
+            build_multiindex(select_data, level+1)
+    
+
+
+    
+
+def build_table(dataframe: DataFrame):
     """
     Creates a table with formatting from a Pandas DataFrame object. Rows that start with the keyword "Total" will be emphasized.
 
@@ -77,8 +89,17 @@ def buildTable(dataframe: DataFrame):
     tableData = []
     subtotalRows = []
     totalRows = []
+    section_rows = []
+
+    if type(dataframe.index) == MultiIndex:
+        print("making multiindex")
+        build_multiindex(dataframe, 0)
+
 
     tableData.append(dataframe.columns.values.tolist())
+
+
+
     for i in range(len(tableData[0])):
         tableData[0][i] = tableData[0][i].title()
     for _, row in dataframe.iterrows():
@@ -88,6 +109,7 @@ def buildTable(dataframe: DataFrame):
                 subtotalRows.append(len(tableData) - 1)
             if str(row["category"]).startswith("TOTAL"):
                 totalRows.append(len(tableData) - 1)
+
     # Set each subtotal row apart: bold, with the header palette inverted.
     for r in subtotalRows:
         tableStyle.append(("FONTNAME",   (0, r), (-1, r), "Helvetica-Bold"))
@@ -142,7 +164,7 @@ def buildStory(inputStory: list, story: list =None, layer=0):
 
         # If the item is a DataFrame, then build a table out of it
         if type(item) == DataFrame:
-            table = buildTable(item)
+            table = build_table(item)
             story += [table]
 
         # If the item is a list then enter it as a parameter with +1 layer
