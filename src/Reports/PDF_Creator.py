@@ -1,8 +1,12 @@
+if __name__ == "__main__":
+    import sys, os
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.enums import TA_CENTER
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Table, TableStyle
-from Formatting import COLORS
+from Formatting import COLORS, red_print, text_colors
 from pandas import DataFrame, MultiIndex
 
 
@@ -60,18 +64,32 @@ tableOrigin = tableStyle[:]
 
 
 
-def build_multiindex(data:DataFrame, level):
-    table_data = []
+def build_multiindex(data:DataFrame, level, table_data:list, subtotal_rows=[], total_rows=[]):
+    
+    red_print(data.index, text_colors["GREEN"])
     data
     index = data.index.get_level_values(0)
     for item in index.unique():
-        print(item)
+        red_print(item)
         select_data = data[index == item]
-        select_data.index = select_data.index.map(lambda x: "".join("   " * level) + "".join(x))
-        if data.index.nlevels == 1:
-            ""
+        select_data.index = select_data.index.droplevel()
+        table_data.append(["   " * level + item])
+        if select_data.index.nlevels == 1:
+            print(select_data.index)
+            for _, row in select_data.iterrows():
+                table_data.append([row])
+                if str(row.index).startswith("Total"):
+                    subtotal_rows.append(len(table_data) - 1)
+                elif str(row.index).startswith("TOTAL"):
+                    total_rows.append(len(table_data) - 1)
+            return(table_data, subtotal_rows, total_rows)
         else:
-            build_multiindex(select_data, level+1)
+            rows = build_multiindex(select_data, level+1, table_data, subtotal_rows, total_rows)
+            table_data.append(rows[0])
+            subtotal_rows.append(rows[1])
+            total_rows.append(rows[2])
+    red_print(table_data, text_colors["MAGENTA"])
+    return table_data, subtotal_rows, total_rows
     
 
 
@@ -91,24 +109,22 @@ def build_table(dataframe: DataFrame):
     totalRows = []
     section_rows = []
 
-    if type(dataframe.index) == MultiIndex:
-        print("making multiindex")
-        build_multiindex(dataframe, 0)
-
-
     tableData.append(dataframe.columns.values.tolist())
 
+    if type(dataframe.index) == MultiIndex:
+        print("making multiindex")
+        build_multiindex(dataframe, 0, tableData)
+    else:
 
-
-    for i in range(len(tableData[0])):
-        tableData[0][i] = tableData[0][i].title()
-    for _, row in dataframe.iterrows():
-        tableData.append(row.tolist())
-        if "category" in list(row.index):
-            if str(row["category"]).startswith("Total"):
-                subtotalRows.append(len(tableData) - 1)
-            if str(row["category"]).startswith("TOTAL"):
-                totalRows.append(len(tableData) - 1)
+        for i in range(len(tableData[0])):
+            tableData[0][i] = tableData[0][i].title()
+        for _, row in dataframe.iterrows():
+            tableData.append(row.tolist())
+            if "category" in list(row.index):
+                if str(row["category"]).startswith("Total"):
+                    subtotalRows.append(len(tableData) - 1)
+                if str(row["category"]).startswith("TOTAL"):
+                    totalRows.append(len(tableData) - 1)
 
     # Set each subtotal row apart: bold, with the header palette inverted.
     for r in subtotalRows:
