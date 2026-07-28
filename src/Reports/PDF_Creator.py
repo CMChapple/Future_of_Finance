@@ -1,19 +1,30 @@
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-from reportlab.lib.enums import TA_CENTER
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Table, TableStyle
-from Styles import COLORS
-from pandas import DataFrame
+"""
+:author: Christopher Chapple
+:credits: Christopher Chapple
+:version: 0.26.7.27
+:maintainer: Christopher Chapple
+:email: christopher@cloudoingood.com
+:status: Development
+
+The Future of Finance — PDF Creator.
+
+This file handles the output generation using the Reportlab library.
+It is mainly accessed by its buildPDF method which takes in a list of objects
+and converts it to a ReportLab Story object which is then printed to a pdf
+and downloaded to the specified directory.
+"""
+
+from reportlab.lib.pagesizes    import A4
+from reportlab.lib.styles       import getSampleStyleSheet, ParagraphStyle
+from reportlab.platypus         import SimpleDocTemplate, Paragraph, Table
+from Styles                     import COLORS
+from pandas                     import DataFrame
 
 
-# A4 dimensions, unpacked so the page-drawing callback can reference them.
-PAGE_WIDTH, PAGE_HEIGHT = A4
 
-# Height of the banner that sits behind the title, in points.
-BANNER_HEIGHT = 100
-margins = (32, 50)
-
-
+PAGE_WIDTH, PAGE_HEIGHT = A4    # Unpacked page size
+BANNER_HEIGHT = 100             # Height of the banner that sits behind the title, in points.
+margins = (32, 50)              # The page margins [top/bottom, left/right]
 
 def draw_first_page(canvas, doc):
     """Draw a teal banner across the top of page 1.
@@ -45,7 +56,7 @@ styles.add(ParagraphStyle(
     textColor="#e6e6e6",
 ))
 
-tableStyle = [
+table_origin = [
     # Header row: teal background, light accent text, bold.
     ("BACKGROUND",    (0, 0), (-1, 0), COLORS["bgc"]),
     ("BACKGROUND",    (0, 1), (0, -1), COLORS["fgcb"]),
@@ -61,8 +72,6 @@ tableStyle = [
     ("ROWBACKGROUNDS", (1, 1), (-1, -1), [COLORS["white"], COLORS["grey"]]),
 ]
 
-tableOrigin = tableStyle[:]
-
 
 
 def buildTable(dataframe: DataFrame):
@@ -73,36 +82,44 @@ def buildTable(dataframe: DataFrame):
     :returns: A Table containing all the data of the input DataFrame
     :rtype: Table
     """
-    tableStyle = tableOrigin[:]
-    tableData = []
-    subtotalRows = []
-    totalRows = []
+    table_style     = table_origin[:]   # Resets the table_style with a fresh coppy
+    tableData       = []                # Holds the content of the table
+    subtotal_rows   = []                # Holds the indexes of subtotals
+    total_rows      = []                # Holds the indexes of totals
 
+    # Set first row to column titles with title case lettering
     tableData.append(dataframe.columns.values.tolist())
     for i in range(len(tableData[0])):
         tableData[0][i] = tableData[0][i].title()
+
+
     for _, row in dataframe.iterrows():
         tableData.append(row.tolist())
         if "category" in list(row.index):
-            if str(row["category"]).startswith("Total"):
-                subtotalRows.append(len(tableData) - 1)
-            if str(row["category"]).startswith("TOTAL"):
-                totalRows.append(len(tableData) - 1)
+            if str(row["category"]).startswith("Total"):    # If the row starts with 'Total' it is a subtotal
+                subtotal_rows.append(len(tableData) - 1)    # IE 'Total Assets', then add the index to the list
+            if str(row["category"]).startswith("TOTAL"):    # If the row starts with 'TOTAL' it is a grand total
+                total_rows.append(len(tableData) - 1)       # IE 'TOTAL CHANGE IN CASH', then add the index to the list
+
     # Set each subtotal row apart: bold, with the header palette inverted.
-    for r in subtotalRows:
-        tableStyle.append(("FONTNAME",   (0, r), (-1, r), "Helvetica-Bold"))
-        tableStyle.append(("BACKGROUND", (0, r), (-1, r), COLORS["fgc"]))
-        tableStyle.append(("TEXTCOLOR",  (0, r), (-1, r), COLORS["bgc"]))
-    for r in totalRows:
-        tableStyle.append(("FONTNAME",   (0, r), (-1, r), "Helvetica-Bold"))
-        tableStyle.append(("BACKGROUND", (0, r), (-1, r), COLORS["bgc"]))
-        tableStyle.append(("TEXTCOLOR",  (0, r), (-1, r), COLORS["fgc"]))
-    frameWidth = PAGE_WIDTH - (8 * margins[0])
-    numCol = len(tableData[0])
-    if numCol <= 3:
-        table = Table(tableData, colWidths= frameWidth/numCol,style=tableStyle, spaceAfter=12)
+    for r in subtotal_rows: # For each index in st_r change the style of that row
+        table_style.append(("FONTNAME",   (0, r), (-1, r), "Helvetica-Bold"))
+        table_style.append(("BACKGROUND", (0, r), (-1, r), COLORS["fgc"]))
+        table_style.append(("TEXTCOLOR",  (0, r), (-1, r), COLORS["bgc"]))
+    # Set each total row apart: bold, with the header palette.
+    for r in total_rows:    # For each index in t-r change the style of that row
+        table_style.append(("FONTNAME",   (0, r), (-1, r), "Helvetica-Bold"))
+        table_style.append(("BACKGROUND", (0, r), (-1, r), COLORS["bgc"]))
+        table_style.append(("TEXTCOLOR",  (0, r), (-1, r), COLORS["fgc"]))
+
+    # Sets the width of the table to the margins if there are less than 4 columns wide
+    # If there are more than 3, then use the tables native width
+    frameWidth  = PAGE_WIDTH - (4 * margins[1])
+    num_col     = len(tableData[0])
+    if num_col <= 3:
+        table = Table(tableData, colWidths= frameWidth/num_col,style=table_style, spaceAfter=12)
     else:
-        table = Table(tableData,style=tableStyle, spaceAfter=12)
+        table = Table(tableData,style=table_style, spaceAfter=12)
 
     # spaceAfter is a Flowable attribute (in points), so the layout engine leaves
     # 6pt of room below every table — no manual Spacer needed.
@@ -126,27 +143,20 @@ def buildStory(inputStory: list, story: list =None, layer=0):
     :rtype: list
     """
     for item in inputStory:
-        # If the item is a string, then make it a Paragraph
-        if type(item) == str:
+        if type(item) == str:   # If the item is a string, then make it a Paragraph
             if "<p>" in item:   # Check for multi paragraph string
                 for paragraph in item.split("</p>"):
-                    # Remove only the literal <p> opener. NOT str.strip("<p>") —
-                    # that strips any of the chars '<','p','>' from the ends and
-                    # would eat into a leading <b>/<i> tag (turning "<p><b>" into
-                    # "b>" and breaking ReportLab's tag matching).
-                    entry = paragraph.replace("<p>", "").strip()
-                    if entry:   # skip the empty piece after the final </p>
+                    entry = paragraph.replace("<p>", "").strip() # Remove the tags
+                    if entry:   # Ignores empty lines
                         story += [Paragraph(entry, styleMap[layer])]
             else:
                 story += [Paragraph(item, styleMap[layer])]
 
-        # If the item is a DataFrame, then build a table out of it
-        if type(item) == DataFrame:
+        if type(item) == DataFrame: # If the item is a DataFrame, then build a table out of it
             table = buildTable(item)
             story += [table]
 
-        # If the item is a list then enter it as a parameter with +1 layer
-        if type(item) == list:
+        if type(item) == list:  # If the item is a list then enter it as a parameter with +1 layer
             buildStory(item, story, layer + 1)
     
     return story
@@ -162,7 +172,14 @@ def view_story(story, layer = 0):
             print(layer, ("   " * layer) + item.to_string(index=False)[:10] + "...")
 
 
-def buildPDF(story, path):
+def buildPDF(story:list, path:str):
+    """
+    Acts as the main method, calls buildStory() using an inputed list 
+    and then creates a document and downlaods it to the specified directory
+
+    :param story: A list of strings, DataFrames, and nested lists. This will be processed into a true ReportLab Story object. This list may contain up to five nested lists with each list corresponding to a 'layer' of the pdf going from [title, [subtitle, [header1, [header2, [header3, [text]]]]]]
+    :param path: A string representing the desired location. Should include the desired file name (i.e. /.../Documents/CashFlow.pdf)
+    """
 
     doc = SimpleDocTemplate(path, pagesize=A4, topMargin=30)
     doc.topMargin, doc.bottomMargin = margins[0], margins[0]

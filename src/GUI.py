@@ -144,7 +144,7 @@ def make_placeholder_entry(parent, placeholder, width, textvariable=None, defaul
     entry = tk.Entry(parent, textvariable=textvariable, width=width,
                      bg=COLORS["bgc"], fg=COLORS["fgc"],
                      insertbackground=COLORS["fgc"], justify="center")
-    entry.showing_placeholder = is_placeholder
+    entry.showing_placeholder = placeholder
 
     def show_placeholder():
         entry.delete(0, "end")
@@ -823,7 +823,7 @@ def cash_flow_window():
             forecasted_months=int(months_var.get()),
             toggle_ai=ai_insights_var.get(),
             toggle_forecast=forecast_var.get(),
-            toggle_save_data=save_data_var.get()
+            toggle_save=save_data_var.get()
         )
         popup("The Cash Flow report has finished.", title="Cash Flow Complete")
         window.destroy()
@@ -993,10 +993,8 @@ def main():
                             style="Finance.TCombobox",
                             width=40)
     dropdown["values"] = ["Health Check",
-                          "Trial Balance",
-                          "Cash Flow",
-                          "Option 4",
-                          "Option 5"]
+                          "Budget V Actual",
+                          "Cash Flow"]
     dropdown.set("Select a Script")  # prompt text shown until a choice is made
     dropdown.pack(pady=(0, 10))
 

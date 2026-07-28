@@ -20,7 +20,7 @@ def convert_currency(amount:float, date:str, native_currency: str, display_curre
         """
         convert_date = datetime.strptime(date, "%d/%m/%Y").date()
         iteration = 0
-        while iteration < 31: # Gets the closest day within a month
+        while iteration < 70: # Gets the closest day within a month
             try:
                 # Gets the exchanged amount rounded to the nearest cent
                 return float(f"{c.convert(amount, native_currency[:3], display_currency[:3], convert_date):.2f}")

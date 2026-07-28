@@ -125,6 +125,11 @@ def search_builder(start_date:str=None, end_date:str=None, subsidiary_ids:str=No
     return search
 
 def subsidiary_grouping(subsidiaries):
+    """Creates columns with the name of the subsidiary in the outputed data with True/False depending on the subsidiaries ownership. True False is done to allow for consolidated queries to get all transactions without needing specific code to read such a case.
+    
+    :returns: A tuple of (inner_select, outer_select) where inner select gets the information organized for a WHERE TABLE statement, and outer_select allows the data to be selected, grouped by, and sorted by the subsidiaries. The structure of the output is as follows, for each subsidiary.
+        <br>CASE WHERE tl.subsidiary = subsidiary THEN 'True' Else 'False' END AS subsidiary
+    :rtype: tuple[LiteralString, LiteralString]"""
     grouping = []
     subs = []
     for subsidiary in subsidiaries:
@@ -140,7 +145,7 @@ def subsidiary_grouping(subsidiaries):
 
 def getSubsidiary(names:list):
     """
-    Returns the internal id for a subsidiary given its name.
+    Returns a dictionary of the internal ids for a subsidiaries given their names.
 
     :param names: A list of the display names of the chosen subsidiaries
     :returns: A dictionary with {Display_Name:Internal_ID} numerical ids are returned as strings, or '' for "Consolidated" which is ignored by subsidiary searching mechanics.
@@ -288,7 +293,7 @@ def getSignificantAccounts(start_date:str, end_date:str, subsidiaries:str, head:
     search = search_builder(end_date=end_date)
     select_inner, select_outer = subsidiary_grouping(subsidiaries)
 
-    prompt = f"""
+    prompt = f"""--sql
     WITH classified AS (
         SELECT
             CASE
@@ -332,7 +337,7 @@ def getSignificantAccounts(start_date:str, end_date:str, subsidiaries:str, head:
     FROM aggregated
     WHERE ABS(amount) > 0
     ORDER BY category, amount DESC
-    """
+    ;"""
     return query(prompt)
 
 def get_cash(start_date, end_date, subsidiaries, group=True):
@@ -351,7 +356,7 @@ def get_cash(start_date, end_date, subsidiaries, group=True):
         select      = f", {alias["trans-name"]}, {alias["trans-date"]}, {alias["acc-name"]}"
         order_by    = f"ORDER BY category, {alias["acc-name"]}, {alias["trans-date"]}"
 
-    prompt=f"""
+    prompt=f"""--sql
             WITH query AS (
                 SELECT
                     CASE 
@@ -374,7 +379,7 @@ def get_cash(start_date, end_date, subsidiaries, group=True):
                 {select_outer}
             FROM query
             {group_by}
-            {order_by}"""
+            {order_by};"""
     return query(prompt)
 
 if __name__ == "__main__":
