@@ -11,14 +11,14 @@ c = CurrencyConverter()
 
 
 text_colors = {
-    'RED'     : '\033[31m',
-    'GREEN'   : '\033[32m',
-    'YELLOW'  : '\033[33m',
-    'BLUE'    : '\033[34m',
-    'MAGENTA' : '\033[35m',
-    'CYAN'    : '\033[36m',
-    'WHITE'   : '\033[37m',
-    'RESET' : '\033[39m',
+    'RED'       : '\033[31m',
+    'GREEN'     : '\033[32m',
+    'YELLOW'    : '\033[33m',
+    'BLUE'      : '\033[34m',
+    'MAGENTA'   : '\033[35m',
+    'CYAN'      : '\033[36m',
+    'WHITE'     : '\033[37m',
+    'RESET'     : '\033[39m',
 }
 
 def red_print(text, color=text_colors['RED']):
@@ -64,7 +64,7 @@ def convert_dataframe(df, display_currency:str, native_currency:str=None):
         )   
     return df
 
-def as_currency(amount:float, currency:str, accuracy=2):
+def as_currency(amount:float, currency:str):
     """Takes a float and a currency and returns the float in
     $x,xxx.xx or ($x,xxx.xx) format ($ being an example symbol)
     """

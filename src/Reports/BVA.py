@@ -16,10 +16,11 @@ if __name__ == "__main__":
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from QueryHandler           import get_actual, get_budget, getSubsidiary
-from Formatting             import red_print, split_dict, COLORS, text_colors, as_currency, percentage
+from Formatting             import red_print, split_dict, COLORS, text_colors, percentage
 from Reports.PDF_Creator    import buildPDF as build_pdf
+from Reports.PDF_Creator    import view_story
 from Reports.ExcelCreator   import write_df as build_xl
-from Currency               import convert_currency
+from Currency               import convert_currency, as_currency
 
 from pandas                 import DataFrame, NA, to_numeric, set_option
 
@@ -30,6 +31,8 @@ def budget_details(start_date:str, end_date:str, subsidiaries:list, toggle_conve
 
     budget_raw = get_budget(start_date, end_date, subsidiaries)
     actual_raw = get_actual(start_date, end_date, subsidiaries)
+    details = {}
+    summaries = {}
     for subsidiary in subsidiaries:
         data = {}
         for item in budget_raw:
@@ -46,16 +49,17 @@ def budget_details(start_date:str, end_date:str, subsidiaries:list, toggle_conve
 
             # Creates a dictionary entry from the closest possible path. 
             # If one exists then instead add the amount to the existing amount
-            if category         in data:
-                if parent       in data[category]:
-                    if name     in data[category][parent]:
-                        data[category][parent][name]['budget'] += budget
+            if item[subsidiary.lower().replace(" ",'')] == "True":
+                if category         in data:
+                    if parent       in data[category]:
+                        if name     in data[category][parent]:
+                            data[category][parent][name]['budget'] += budget
+                        else:
+                            data[category][parent][name] = {'actual': 0, 'budget': budget}
                     else:
-                        data[category][parent][name] = {'actual': 0, 'budget': budget}
-                else:
-                    data[category][parent]   = {name:{'actual': 0, 'budget': budget}}
-            else: 
-                data[category]       = {parent:{name:{'actual': 0, 'budget': budget}}}
+                        data[category][parent]   = {name:{'actual': 0, 'budget': budget}}
+                else: 
+                    data[category]       = {parent:{name:{'actual': 0, 'budget': budget}}}
                         
         
         # Repeats above process for the Actual data
@@ -79,7 +83,7 @@ def budget_details(start_date:str, end_date:str, subsidiaries:list, toggle_conve
                     else:
                         data[category][parent][name] = {'actual': actual, 'budget': 0}
                 else:
-                    data[category][parent]   = {name:{'actual': actual, 'budget': 0}}
+                    data[category][parent]    = {name:{'actual': actual, 'budget': 0}}
             else: 
                 data[category]       = {parent:{name:{'actual': actual, 'budget': 0}}}
 
@@ -100,7 +104,7 @@ def budget_details(start_date:str, end_date:str, subsidiaries:list, toggle_conve
                 data[category][parent][f"Total {parent}"] = {'actual': parent_total[0], 'budget': parent_total[1]}
                 category_total[0] += parent_total[0]
                 category_total[1] += parent_total[1]
-            data[category]['Total'] = {f'Total {category}':{'actual': category_total[0], 'budget': category_total[1]}}
+            data[category]['Total'] = {f'TOTAL {category}':{'actual': category_total[0], 'budget': category_total[1]}}
 
             if category == 'Income' or category == 'Other Income':
                 income_total[0] += category_total[0]
@@ -112,15 +116,19 @@ def budget_details(start_date:str, end_date:str, subsidiaries:list, toggle_conve
         grand_total[0] = income_total[0] - expense_total[0]
         grand_total[1] = income_total[1] - expense_total[1]
 
+        income_var  = income_total[0]  / income_total[1]  if income_total[1]  != 0 else NA
+        expense_var = expense_total[0] / expense_total[1] if expense_total[1] != 0 else NA
+        grand_var = grand_total[0] / grand_total[1] if grand_total[1] != 0 else NA
+             
         summary = { 'Income Total':  {'actual':  income_total[0],   'budget': income_total[1],
                                      'variance': income_total[0]    - income_total[1],
-                                     'var %':    income_total[0]    / income_total[1]},
+                                     'var %':    income_var},
                     'Expense Total': {'actual':  expense_total[0],  'budget': expense_total[1],
                                      'variance': expense_total[0]   - expense_total[1],
-                                     'var %':    expense_total[0]   / expense_total[1]},
+                                     'var %':    expense_var},
                     'Total (Net Surplus)':     {'actual':  grand_total[0],    'budget': grand_total[1],
                                      'variance': grand_total[0]     - grand_total[1],
-                                     'var %':    grand_total[0]     / grand_total[1]}}
+                                     'var %':    grand_var}}
     
 
         
@@ -163,15 +171,18 @@ def budget_details(start_date:str, end_date:str, subsidiaries:list, toggle_conve
                     print("   " * 2 + col3)
 
         summary_df = DataFrame().from_dict(summary, 'index')
-        summary_df['actual']   = to_numeric(summary_df['actual'])  .map(as_currency, currency=currency[3:].strip("( )"))
-        summary_df['budget']   = to_numeric(summary_df['budget'])  .map(as_currency, currency=currency[3:].strip("( )"))
+        summary_df['actual']   = to_numeric(summary_df['actual']  ).map(as_currency, currency=currency[3:].strip("( )"))
+        summary_df['budget']   = to_numeric(summary_df['budget']  ).map(as_currency, currency=currency[3:].strip("( )"))
         summary_df['variance'] = to_numeric(summary_df['variance']).map(as_currency, currency=currency[3:].strip("( )"))
-        summary_df['var %']    = to_numeric(summary_df['var %'])   .map(percentage)
+        summary_df['var %']    = to_numeric(summary_df['var %']   ).map(percentage)
         summary_df.insert(0, "category", summary_df.index)
 
         red_print(summary_df, text_colors['GREEN'])
 
-        return summary_df, df
+        details[subsidiary] = df
+        summaries[subsidiary] = summary_df
+
+    return summaries, details
     
 
 def main(start_year:str, end_year:str, subsidiaries:list, currency:str, directory:str, 
@@ -186,18 +197,22 @@ def main(start_year:str, end_year:str, subsidiaries:list, currency:str, director
 
     subsidiaries = getSubsidiary(subsidiaries)
 
-    summary, details = budget_details(start_date, end_date, subsidiaries, toggle_convert, currency)
+    summaries, details = budget_details(start_date, end_date, subsidiaries, toggle_convert, currency)
 
     story = [f'<font color="{COLORS["fgc"]}">Budget V. Actual</font>',
         [(f"Fiscal Year {start_year}" if start_year == end_year else f"Fiscal Years {start_year} - {end_year}") + f" | Currency: {currency}",
-            ["Summary", [[[summary]]], "Details", [[[details]]]
+            ["Section 1: Summary", *[([subsidiary, [summaries[subsidiary]]]) for subsidiary in summaries], 
+             "Section 2: Details", *[([subsidiary, [details[subsidiary]]]) for subsidiary in details]
     ]]]
+
+    view_story(story)
+    
     build_pdf(story, directory + "BudgetVActual.pdf")
 
     return
 
 if __name__ == "__main__":
-    main(start_year=2026,
+    main(start_year=2025,
          end_year=2026,
          subsidiaries=["Consolidated", "Subsidiary 1", "Subsidiary 2"],
          currency="GBP (\u00A3)",

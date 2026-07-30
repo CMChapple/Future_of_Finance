@@ -11,9 +11,8 @@ The Future of Finance — Formatting.
 Houses a wide range of general use formatting tools in order to have a reliable place for files to point
 """
 
-
-from pandas     import isna
-from Currency   import convert_currency
+from Currency import convert_currency
+from pandas import isna
 
 # Central color palette so the whole UI can be re-themed from one place.
 COLOR_OFFSET = 20
@@ -42,26 +41,14 @@ text_colors = {
 months = ["err", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 
 BASE_FONT = "Proxima Nova"   # Default font family used throughout the UI
-
-def as_currency(amount, currency:str, accuracy=2):
-    """Takes a float and a currency and returns the float in
-    $x,xxx.xx or ($x,xxx.xx) format ($ being an example symbol)
-    """
-    if isna(amount):
-        return "-"
-    elif amount > 0:
-        amount = float(amount)
-        return f"{currency}{amount:,.2f}"
-    elif amount < 0:
-        amount = float(amount)
-        return f"({currency}{-1*amount:,.2f})"
-    else:
-        return "-"
     
 def percentage(probability:float):
+    prob_type = type(probability)
     if isna(probability):
         return "-"
-    return f"{probability*100:.2f}%"
+    else:
+        return f"{float(probability)*100:.2f}%"
+    
 
 def red_print(text, color=text_colors['RED']):
     print(color, text, text_colors['RESET'])
@@ -101,3 +88,6 @@ def split_dict(data:list, index:str, subsidiary:str, disp_currency:str, convert=
 def print_dict(dict):
     for key in dict:
         print(key, *[dict[key][item] for item in dict[key]], sep="  ")
+
+def offset_color(color, offset):
+    return (color[0] + offset, color[1] + offset, color[2] + offset)

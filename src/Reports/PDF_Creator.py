@@ -6,7 +6,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.enums import TA_CENTER
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Table, TableStyle
-from Formatting import COLORS, red_print, text_colors
+from Formatting import COLORS, red_print, text_colors, offset_color
 from pandas import DataFrame, MultiIndex
 
 
@@ -32,11 +32,9 @@ styles.add(ParagraphStyle(
 ))
 
 
-def draw_first_page(canvas, doc):
+def draw_first_page(canvas):
     canvas.saveState()
     canvas.setFillColor(COLORS["bgc"])
-    # rect(x, y, width, height): anchored at the bottom-left, so start
-    # BANNER_HEIGHT down from the top and fill the full page width.
     pad = 10
     canvas.rect(pad, PAGE_HEIGHT - BANNER_HEIGHT - pad, PAGE_WIDTH - 2 * pad, BANNER_HEIGHT,
                 stroke=0, fill=1)
@@ -59,37 +57,45 @@ tableStyle = [
     ("RIGHTPADDING",  (0, 0), (-1, -1), 8),
     ("ROWBACKGROUNDS", (1, 1), (-1, -1), [COLORS["white"], COLORS["grey"]]),
 ]
-
 tableOrigin = tableStyle[:]
 
 
 
-def build_multiindex(data:DataFrame, level, table_data:list, subtotal_rows=[], total_rows=[]):
-    
+def build_multiindex(data:DataFrame, level, table_data:list, subtotal_rows=[], total_rows=[], section_rows=[]):
     red_print(data.index, text_colors["GREEN"])
-    data
     index = data.index.get_level_values(0)
     for item in index.unique():
-        red_print(item)
         select_data = data[index == item]
         select_data.index = select_data.index.droplevel()
-        table_data.append(["   " * level + item])
+        if(item != "Total"):
+            table_data.append([item])
+            if level >= len(section_rows):
+                section_rows.append([len(table_data) - 1])
+            else:
+                section_rows[level].append(len(table_data) - 1)
         if select_data.index.nlevels == 1:
-            print(select_data.index)
             for _, row in select_data.iterrows():
-                table_data.append([row])
-                if str(row.index).startswith("Total"):
+                table_data.append([row.name, *row.tolist()])
+                if str(row.name).startswith("Total"):
                     subtotal_rows.append(len(table_data) - 1)
-                elif str(row.index).startswith("TOTAL"):
+                elif str(row.name).startswith("TOTAL"):
                     total_rows.append(len(table_data) - 1)
-            return(table_data, subtotal_rows, total_rows)
         else:
-            rows = build_multiindex(select_data, level+1, table_data, subtotal_rows, total_rows)
-            table_data.append(rows[0])
-            subtotal_rows.append(rows[1])
-            total_rows.append(rows[2])
-    red_print(table_data, text_colors["MAGENTA"])
-    return table_data, subtotal_rows, total_rows
+            build_multiindex(select_data, level+1, table_data, subtotal_rows, total_rows)
+    color_code = (24, 51, 51)
+    print(section_rows)
+    for level in section_rows:
+        print(level)
+        color_code = offset_color(color_code, 20)
+        color = "#%02x%02x%02x" % color_code
+        for r in level:
+            red_print(r, text_colors["BLUE"])
+            tableStyle.append(("FONTNAME",   (0, r), (-1, r), "Helvetica-Bold"))
+            tableStyle.append(("BACKGROUND", (0, r), (-1, r), color))
+            tableStyle.append(("TEXTCOLOR",  (0, r), (-1, r), COLORS["fgc"]))
+
+    # red_print(table_data, text_colors["MAGENTA"])
+    return table_data, subtotal_rows, total_rows, tableStyle
     
 
 
@@ -107,17 +113,15 @@ def build_table(dataframe: DataFrame):
     tableData = []
     subtotalRows = []
     totalRows = []
-    section_rows = []
 
     tableData.append(dataframe.columns.values.tolist())
+    for i in range(len(tableData[0])):
+        tableData[0][i] = tableData[0][i].title()
 
     if type(dataframe.index) == MultiIndex:
-        print("making multiindex")
-        build_multiindex(dataframe, 0, tableData)
+        tableData[0] = ["Account", *tableData[0]]
+        tableData, subtotalRows, totalRows, tableStyle = build_multiindex(dataframe, 0, tableData)
     else:
-
-        for i in range(len(tableData[0])):
-            tableData[0][i] = tableData[0][i].title()
         for _, row in dataframe.iterrows():
             tableData.append(row.tolist())
             if "category" in list(row.index):
@@ -128,10 +132,12 @@ def build_table(dataframe: DataFrame):
 
     # Set each subtotal row apart: bold, with the header palette inverted.
     for r in subtotalRows:
+        red_print(r, text_colors["GREEN"])
         tableStyle.append(("FONTNAME",   (0, r), (-1, r), "Helvetica-Bold"))
         tableStyle.append(("BACKGROUND", (0, r), (-1, r), COLORS["fgc"]))
         tableStyle.append(("TEXTCOLOR",  (0, r), (-1, r), COLORS["bgc"]))
     for r in totalRows:
+        red_print(r, text_colors["RED"])
         tableStyle.append(("FONTNAME",   (0, r), (-1, r), "Helvetica-Bold"))
         tableStyle.append(("BACKGROUND", (0, r), (-1, r), COLORS["bgc"]))
         tableStyle.append(("TEXTCOLOR",  (0, r), (-1, r), COLORS["fgc"]))
@@ -142,8 +148,6 @@ def build_table(dataframe: DataFrame):
     else:
         table = Table(tableData,style=tableStyle, spaceAfter=12)
 
-    # spaceAfter is a Flowable attribute (in points), so the layout engine leaves
-    # 6pt of room below every table — no manual Spacer needed.
     table.spaceAfter = 6
     return table
 
